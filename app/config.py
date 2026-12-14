@@ -28,18 +28,40 @@ def _parse_categories(raw_value: str) -> tuple[str, ...]:
     return categories
 
 
+def _parse_hosts(raw_value: str) -> tuple[str, ...]:
+    """Parse the host names, without ports, under which the app may be reached."""
+    hosts = tuple(host.strip().lower() for host in raw_value.split(",") if host.strip())
+    if not hosts:
+        raise ValueError("ALLOWED_HOSTS must contain at least one host name")
+    for host in hosts:
+        bracketed_ipv6 = host.startswith("[") and host.endswith("]")
+        bad_wildcard = "*" in host and host != "*" and not host.startswith("*.")
+        if bad_wildcard or "*" in host[1:] or (":" in host and not bracketed_ipv6):
+            raise ValueError(
+                f"ALLOWED_HOSTS entry {host!r} must be a host name without a port, "
+                "'*.domain', or '*'"
+            )
+    return hosts
+
+
 load_dotenv()
 
 
 @dataclass(frozen=True)
 class Settings:
     app_name: str = "expense-categorizer"
-    gemini_api_key: str | None = None
+    gemini_api_key: str | None = field(default=None, repr=False)
     log_level: str = "INFO"
     log_format: str = "json"
     database_url: str = field(
         default_factory=lambda: os.getenv(
             "DATABASE_URL", "sqlite:///./expense-tracker.db"
+        ),
+        repr=False,
+    )
+    allowed_hosts: tuple[str, ...] = field(
+        default_factory=lambda: _parse_hosts(
+            os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]")
         )
     )
     transaction_date_format: str = field(

@@ -7,12 +7,14 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
-from math import isnan
+from math import isfinite
 from typing import Any, Protocol
 
 import pandas as pd
 
 MONEY_QUANTUM = Decimal("0.01")
+# The largest value the ledger's Numeric(12, 2) column holds.
+MAX_AMOUNT = Decimal("9999999999.99")
 
 
 def parse_amount(value: Any) -> Decimal:
@@ -25,22 +27,28 @@ def parse_amount(value: Any) -> Decimal:
         raise ValueError("amount must be numeric") from None
     if not amount.is_finite():
         raise ValueError("amount must be finite")
-    return amount.quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
+    # Checked twice: quantizing a huge number fails, and rounding can overflow.
+    if abs(amount) <= MAX_AMOUNT:
+        amount = amount.quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
+    if abs(amount) > MAX_AMOUNT:
+        raise ValueError("amount is out of range")
+    return amount
 
 
 def _json_value(value: Any) -> Any:
+    """Reduce a spreadsheet cell to a value that JSON can represent."""
     if value is None:
         return None
     missing = pd.isna(value)
     if not hasattr(missing, "__len__") and bool(missing):
         return None
-    if isinstance(value, float) and isnan(value):
-        return None
     if hasattr(value, "item"):
-        return value.item()
+        value = value.item()
+    if isinstance(value, float):
+        return value if isfinite(value) else None
     if hasattr(value, "isoformat"):
         return value.isoformat()
-    return value
+    return value if isinstance(value, (str, int)) else str(value)
 
 
 def normalize_rows(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -67,6 +75,8 @@ class DatasetStoreBackend(Protocol):
 
 
 class LedgerStoreBackend(DatasetStoreBackend, Protocol):
+    def check_available(self) -> None: ...
+
     def find_import(self, source_hash: str) -> dict[str, Any] | None: ...
 
     def existing_record_keys(self, record_keys: Sequence[str]) -> set[str]: ...
@@ -120,6 +130,9 @@ class DatasetStore:
         self._record_keys: set[str] = set()
         self._expense_ids = itertools.count(1)
         self._lock = threading.Lock()
+
+    def check_available(self) -> None:
+        """An in-memory ledger is always reachable."""
 
     def clear(self) -> None:
         """Remove all records; intended for isolated tests."""
@@ -278,6 +291,3 @@ class DatasetStore:
                         row["category"] = category
                         return {**row, "expense_id": expense_id}
         raise ExpenseNotFoundError(expense_id)
-
-
-dataset_store = DatasetStore()

@@ -8,7 +8,6 @@ from app.services.rule_engine import (
     DEFAULT_WHO_RULES,
     WhoRule,
     determine_who,
-    heuristic_category,
     normalize_category,
     parse_who_rules,
     validate_category_configuration,
@@ -77,16 +76,6 @@ def test_category_normalization_uses_configured_categories_and_fallback() -> Non
         normalize_category("Shopping", configured_categories, "Unsorted") == "Unsorted"
     )
     assert normalize_category(None, configured_categories, "Unsorted") == "Unsorted"
-
-
-def test_heuristic_only_returns_configured_category_or_fallback() -> None:
-    assert (
-        heuristic_category("Coffee at a cafe", ("Food", "Unknown"), "Unknown") == "Food"
-    )
-    assert (
-        heuristic_category("Coffee at a cafe", ("Meals", "Unknown"), "Unknown")
-        == "Unknown"
-    )
 
 
 @pytest.mark.parametrize(

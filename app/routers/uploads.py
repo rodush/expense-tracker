@@ -4,9 +4,11 @@ import logging
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import StreamingResponse
 
-from app.dependencies import get_upload_service
+from app.dependencies import get_dataset_service, get_upload_service
+from app.routers.responses import csv_attachment
+from app.services.dataset_service import DatasetService
 from app.services.upload_service import MAX_UPLOAD_SIZE_BYTES, UploadService
 
 router = APIRouter()
@@ -27,13 +29,12 @@ async def upload_expense_file(
 @router.get("/download/{download_id}")
 def download_categorized_file(
     download_id: str,
-    service: Annotated[UploadService, Depends(get_upload_service)],
-) -> FileResponse:
+    service: Annotated[DatasetService, Depends(get_dataset_service)],
+) -> StreamingResponse:
     logger.info(
         "download.started",
         extra={"operation": "download", "download_id": download_id},
     )
-    return FileResponse(
-        service.download_path(download_id),
-        filename=f"categorized_{download_id}.csv",
+    return csv_attachment(
+        service.download_csv(download_id), f"categorized_{download_id}.csv"
     )

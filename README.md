@@ -48,7 +48,14 @@ export WHO_UNMATCHED_LABEL=General
 export DATABASE_URL=sqlite:///./expense-tracker.db
 export LOG_LEVEL=INFO
 export LOG_FORMAT=json
+export ALLOWED_HOSTS='localhost,127.0.0.1,[::1]'
 ```
+
+`ALLOWED_HOSTS` lists the host names, without ports, under which the app may be
+reached; it defaults to the loopback names shown above. Private IP addresses such
+as `192.168.1.20` are always accepted. Requests for any other name are refused
+with HTTP 400, so add names such as `mymachine.local` or a VPN name if you use
+them. See [Access from other devices](#access-from-other-devices).
 
 ### Build and run applications
 
@@ -193,6 +200,7 @@ container-local SQLite database for persistent production data.
 docker build -t expense-categorizer .
 docker run --rm -p 127.0.0.1:8000:8000 \
   -e DATABASE_URL \
+  -e ALLOWED_HOSTS \
   -e CATEGORIES=Food,Transport,Utilities,Shopping,Other \
   -e GEMINI_API_KEY=YOUR_GEMINI_API_KEY \
   expense-categorizer
@@ -206,6 +214,88 @@ migration group (`uv sync --locked --no-dev --group migration`), and run
 secret store. Gate the app rollout on the migration job succeeding, and
 coordinate so only one job migrates a database at a time. Do not run
 migrations automatically in each application container's startup command.
+
+### Access from other devices
+
+By default the app is reachable only from the machine it runs on (the "server"
+below), at `http://localhost:8000`. There are two ways to use it from a phone or
+another computer:
+
+| | Local network access | SSH tunnel |
+|---|---|---|
+| Who can open the app | Every device on the network | Only people who can log in to the server |
+| Traffic encrypted | No (plain HTTP) | Yes |
+| Setup on each device | None, just a browser | An SSH client |
+
+The app has **no login**. Anyone who can open it can read, upload and change your
+expenses.
+
+Both need the server's IP address on your network. Find it with `hostname -I` on
+Linux or `ipconfig getifaddr en0` on macOS; it usually looks like
+`192.168.x.y` or `10.x.y.z`. Your router may assign a different one later, so
+reserve the address in the router's settings if you want a stable bookmark.
+
+#### Local network access
+
+Use this only on a network where you trust every device. Do not forward the port
+from your router to the internet.
+
+1. Make the app listen on the network.
+   - With Compose, set this in `.env`:
+
+     ```sh
+     APP_BIND_ADDRESS=0.0.0.0
+     ```
+
+     then recreate the container:
+
+     ```sh
+     podman compose up -d --no-build --force-recreate app
+     ```
+
+     If you changed the code since the last build, rebuild the image first (see
+     [Run with containers](#run-with-containers-postgresql)).
+   - Without containers:
+
+     ```sh
+     uv run fastapi run --host 0.0.0.0
+     ```
+
+2. On any device on the same network, open `http://<server-ip>:8000`.
+
+To go back to local-only access, remove `APP_BIND_ADDRESS` and recreate the
+container, or start the app without `--host`.
+
+#### SSH tunnel
+
+The app keeps listening on the server only, so no setting changes. The server
+needs an SSH server running.
+
+- **macOS, Linux, or Windows:** run this, leave it running, and open
+  `http://localhost:8000`:
+
+  ```sh
+  ssh -N -L 8000:127.0.0.1:8000 <user>@<server-ip>
+  ```
+
+  If port 8000 is already used on your computer, change the first number, for
+  example `-L 8001:127.0.0.1:8000`, and open `http://localhost:8001`.
+- **Android:** in an SSH client such as ConnectBot, add the host
+  `<user>@<server-ip>`, add a *Local* port forward with source port `8000` and
+  destination `127.0.0.1:8000`, connect, and open `http://localhost:8000` in the
+  browser.
+
+To reach the server from outside your network, run the same tunnel over a private
+VPN. Do not use a public tunnelling service: it would put an app without a login
+on the internet.
+
+#### If it does not work
+
+| Symptom | Cause and fix |
+|---|---|
+| The browser or SSH times out | A firewall on the server blocks the port (`8000`, or `22` for SSH). Allow it from your local network. Also check that the device is not on a guest Wi-Fi. |
+| Connection refused | The app is not running, or it is still listening on `localhost` only (step 1 above). |
+| `Invalid host header` | You opened the app by a name rather than an IP address. Add the name to `ALLOWED_HOSTS` and restart. |
 
 ### NOTE on Podman
 
@@ -221,18 +311,20 @@ podman build --format docker -t expense-categorizer .
 
 The image builds the frontend with the locked npm dependencies and uses the
 locked Python dependencies from `uv.lock`. It does not enable Uvicorn's
-development reload mode and includes a Docker health check. Use
-`GET /health` for liveness and `GET /ready` for readiness monitoring. Both
-endpoints are local-runtime checks and do not replace an external load balancer
-or process supervisor.
+development reload mode, runs as an unprivileged user (UID `10001`), and
+includes a Docker health check. A SQLite database on a mounted volume must be
+writable by that user. Use `GET /health` for liveness and `GET /ready` for
+readiness monitoring: the latter answers `503` until the database is reachable
+and migrated. Neither replaces an external load balancer or process supervisor.
 
 This release has no authentication or dataset ownership enforcement. Run it only
-on a trusted private network for one household. Compose and the Docker command
-above publish the app on host loopback only. Use an SSH tunnel or a private VPN
-for remote access; do not expose the port or forward a public reverse proxy to
-it. Keep container networks private as well: containers on the same network can
-reach the app directly. Public deployment requires account authentication and
-object ownership checks first (milestone 5).
+on a trusted private network for one household, and never expose it to the
+internet or a public reverse proxy. Compose and the Docker command above publish
+the app on host loopback only; see [Access from other
+devices](#access-from-other-devices) to change that or to tunnel in. Keep
+container networks private as well: containers on the same network can reach the
+app directly. Public deployment requires account authentication and object
+ownership checks first (milestone 5).
 
 For a private server deployment, terminate TLS at the reverse proxy, pass secrets
 through the hosting platform's secret store rather than an image or committed

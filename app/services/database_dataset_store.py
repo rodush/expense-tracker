@@ -18,10 +18,13 @@ from app.services.dataset_store import (
 class DatabaseDatasetStore:
     """Persist normalized expense rows using the application's SQL database."""
 
-    supports_download_regeneration = True
-
     def __init__(self, session_factory: sessionmaker) -> None:
         self._session_factory = session_factory
+
+    def check_available(self) -> None:
+        """Raise ``SQLAlchemyError`` unless the migrated schema can be queried."""
+        with self._session_factory() as session:
+            DatasetRepository(session).check_schema()
 
     def create(self, rows: Iterable[Mapping[str, object]]) -> str:
         normalized = normalize_rows(rows)

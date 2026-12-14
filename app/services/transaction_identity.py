@@ -17,6 +17,9 @@ from app.services.dataset_store import parse_amount
 
 def normalize_transaction_date(value: Any, date_format: str = "%Y%m%d") -> str:
     """Return the bank's calendar date as ISO-8601 for storage and identity."""
+    # Checked first: pandas' missing timestamp also passes as a datetime.
+    if value is pd.NaT:
+        raise ValueError("date must be a valid transaction date")
     if isinstance(value, (date, datetime, pd.Timestamp)):
         return (
             value.date().isoformat()

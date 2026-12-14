@@ -29,64 +29,6 @@ MAX_WHO_RULES = 100
 MAX_RULE_MARKER_LENGTH = 256
 MAX_WHO_LABEL_LENGTH = 100
 
-_CATEGORY_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    (
-        "Food",
-        (
-            "coffee",
-            "restaurant",
-            "cafe",
-            "food",
-            "lunch",
-            "dinner",
-            "grocer",
-            "grocery",
-            "bakery",
-        ),
-    ),
-    (
-        "Transport",
-        (
-            "uber",
-            "lyft",
-            "taxi",
-            "train",
-            "metro",
-            "fuel",
-            "petrol",
-            "parking",
-            "bus",
-            "rail",
-        ),
-    ),
-    (
-        "Utilities",
-        (
-            "electricity",
-            "water",
-            "gas",
-            "internet",
-            "phone",
-            "utility",
-            "mobile",
-            "bill",
-        ),
-    ),
-    (
-        "Shopping",
-        (
-            "amazon",
-            "shop",
-            "store",
-            "market",
-            "retail",
-            "purchase",
-            "clothes",
-            "electronics",
-        ),
-    ),
-)
-
 
 def validate_category_configuration(
     allowed_categories: tuple[str, ...], fallback_category: str
@@ -111,22 +53,6 @@ def normalize_category(
     validate_category_configuration(allowed_categories, fallback_category)
     candidate = str(raw_category or "").strip()
     return candidate if candidate in allowed_categories else fallback_category
-
-
-def heuristic_category(
-    description: str,
-    allowed_categories: tuple[str, ...],
-    fallback_category: str,
-) -> str:
-    """Apply existing keyword rules, constrained to caller-provided categories."""
-    validate_category_configuration(allowed_categories, fallback_category)
-    description_lower = str(description or "").casefold()
-    for category, keywords in _CATEGORY_KEYWORDS:
-        if category in allowed_categories and any(
-            keyword in description_lower for keyword in keywords
-        ):
-            return category
-    return fallback_category
 
 
 def parse_who_rules(raw_value: str | None) -> tuple[WhoRule, ...]:

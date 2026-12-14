@@ -7,9 +7,10 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.main import app
+from app.main import create_app
+from app.services.dataset_store import DatasetStore
 
-client = TestClient(app)
+client = TestClient(create_app(data_store=DatasetStore()))
 
 
 def test_health_endpoint_reports_live_service() -> None:

@@ -149,3 +149,73 @@ describe("frontend API client", () => {
     await expect(updateExpenseCategory(7, "Food")).rejects.toThrow(message);
   });
 });
+
+describe("frontend API failures", () => {
+  const htmlResponse = (ok) => ({
+    ok,
+    json: async () => {
+      throw new SyntaxError("Unexpected token '<'");
+    },
+  });
+  const calls = [
+    ["upload", () => uploadFile(new File([""], "a.csv")), "Upload failed."],
+    ["load", () => fetchExpenses({}), "Unable to load expenses."],
+    [
+      "save",
+      () => updateExpenseCategory(1, "Food"),
+      "Unable to change the category.",
+    ],
+  ];
+
+  it.each(calls)(
+    "explains a non-JSON error response to %s",
+    async (_name, call, message) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(htmlResponse(false)));
+
+      await expect(call()).rejects.toThrow(message);
+    },
+  );
+
+  it.each(calls)(
+    "rejects an unreadable success response to %s",
+    async (_name, call, message) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(htmlResponse(true)));
+
+      await expect(call()).rejects.toThrow(message);
+    },
+  );
+
+  it.each(calls)(
+    "does not show structured validation details to %s",
+    async (_name, call, message) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue({
+          ok: false,
+          json: async () => ({ detail: [{ msg: "Field required" }] }),
+        }),
+      );
+
+      await expect(call()).rejects.toThrow(message);
+    },
+  );
+
+  it.each(calls)(
+    "explains an unreachable server to %s",
+    async (_name, call) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockRejectedValue(new TypeError("Failed to fetch")),
+      );
+
+      await expect(call()).rejects.toThrow("Cannot reach the server.");
+    },
+  );
+
+  it("leaves a cancelled request recognizable", async () => {
+    const aborted = new DOMException("Aborted", "AbortError");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(aborted));
+
+    await expect(fetchSummary({})).rejects.toBe(aborted);
+  });
+});

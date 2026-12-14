@@ -142,18 +142,12 @@ database maintenance action that also removes associated import metadata.
 Database backups can retain deleted records until those backups expire; include
 this in any deletion policy.
 
-Per-import categorized CSV downloads can be regenerated from persisted rows
-after a restart or local file loss. Generated files are stored under the
-configured downloads directory (by default `.tmp` under the process working directory).
-The current implementation does not provide a generated-file expiration or
-cleanup job. For deployments, place this directory on appropriately protected
-storage, account for it in disk monitoring and backup/deletion procedures, and
-remove stale exports with controlled operational cleanup. Do not assume
-deleting an import batch also deletes an already generated CSV. Future automated
-retention must define dataset and export lifetimes together, remove exports
-safely, and avoid deleting files that are still being served.
+Per-import categorized CSV downloads are built from the persisted rows on each
+request, so they reflect manual category changes and survive restarts. The
+server writes no copy of them to disk. Earlier releases left such files in `.tmp`
+under the process working directory; they are no longer read and can be deleted.
 
 These limits must be revisited before public production use: define a user
 visible retention policy, authenticated expense deletion, an auditable cleanup
-job, and export expiry/cleanup behavior before treating persisted financial
+job before treating persisted financial
 data as production-ready.

@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import csv
 import logging
 from decimal import Decimal
-from io import StringIO
 from typing import Any
 
+from app.services.csv_export import rows_to_csv
 from app.services.dataset_store import (
     DatasetNotFoundError,
     DatasetStoreBackend,
@@ -143,15 +142,6 @@ class DatasetService:
         people: list[str] | None = None,
     ) -> tuple[str, bool]:
         rows = self.filter_rows(dataset_id, categories, people, operation="export")
-        output = StringIO(newline="")
-        fieldnames = (
-            list(rows[0])
-            if rows
-            else ["date", "amount", "description", "who", "category"]
-        )
-        writer = csv.DictWriter(output, fieldnames=fieldnames, extrasaction="ignore")
-        writer.writeheader()
-        writer.writerows(rows)
         logger.info(
             "dataset.exported",
             extra={
@@ -161,4 +151,14 @@ class DatasetService:
                 "filtered": bool(categories or people),
             },
         )
-        return output.getvalue(), bool(categories or people)
+        return rows_to_csv(rows), bool(categories or people)
+
+    def download_csv(self, download_id: str) -> str:
+        """Return one import as CSV, built from the ledger's current state."""
+        context = {"operation": "download", "download_id": download_id}
+        try:
+            rows = self.dataset_store.get(download_id)
+        except DatasetNotFoundError as exc:
+            logger.warning("download.not_found", extra=context)
+            raise ServiceError(404, "Categorized file not found.") from exc
+        return rows_to_csv(rows)
