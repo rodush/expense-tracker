@@ -1140,3 +1140,43 @@ body > footer.site-footer {
 #resultsTable caption {
   text-align: left;
 }
+/* Inline category editing. The fixed width stops the table shifting on edit. */
+#resultsTable .category-button,
+#resultsTable .category-select {
+  width: 10rem;
+  height: 2rem;
+  margin: 0;
+  border: 1px solid transparent;
+  border-radius: 0.45rem;
+  color: var(--ink);
+  font: inherit;
+  line-height: 1.2;
+}
+#resultsTable .category-button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.25rem 0.5rem;
+  background: transparent;
+  text-align: left;
+}
+#resultsTable .category-button span {
+  color: var(--muted);
+}
+#resultsTable .category-button:hover,
+#resultsTable .category-button:focus-visible {
+  border-color: var(--line);
+  background-color: var(--green-soft);
+}
+#resultsTable .category-select {
+  padding: 0.25rem 2rem 0.25rem 0.5rem;
+  border-color: var(--green);
+  background-color: var(--surface);
+}
+.category-error {
+  display: block;
+  max-width: 10rem;
+  color: var(--danger);
+  white-space: normal;
+}

@@ -1,6 +1,7 @@
 <script>
   import { formatTransactionDate } from "../date-format";
   import { formatAmount } from "../money";
+  import CategoryCell from "./CategoryCell.svelte";
   let {
     rows,
     filteredDownloadUrl,
@@ -12,6 +13,8 @@
     onsort,
     onprevious,
     onnext,
+    categories = [],
+    oncategorychange,
   } = $props();
 </script>
 
@@ -66,12 +69,19 @@
         </tr>
       </thead>
       <tbody>
-        {#each rows as row, index (index)}
+        {#each rows as row (row.expense_id)}
           <tr>
             <td>{formatTransactionDate(row.date)}</td>
             <td>{formatAmount(row.amount ?? 0)}</td>
             <td>{row.who ?? ""}</td>
-            <td>{row.category ?? ""}</td>
+            <td>
+              <CategoryCell
+                value={row.category ?? ""}
+                options={categories}
+                label={`${formatTransactionDate(row.date)} ${row.description ?? ""}`}
+                onsave={(category) => oncategorychange(row, category)}
+              />
+            </td>
             <td class="description-cell">{row.description ?? ""}</td>
           </tr>
         {/each}

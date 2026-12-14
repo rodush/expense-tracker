@@ -64,3 +64,20 @@ export function fetchFilterOptions(signal) {
 export function buildExportUrl(filters) {
   return `/expenses/export?${buildFilterParams(filters)}`;
 }
+
+export function fetchCategories(signal) {
+  return getJson("/categories", "Unable to load categories.", signal);
+}
+
+export async function updateExpenseCategory(expenseId, category) {
+  const response = await fetch(`/expenses/${expenseId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ category }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(payload.detail || "Unable to change the category.");
+  }
+  return payload;
+}

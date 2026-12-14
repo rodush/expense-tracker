@@ -43,6 +43,8 @@ GET /expenses
 GET /expenses/summary
 GET /expenses/filter-options
 GET /expenses/export
+GET /categories
+PATCH /expenses/{expense_id}
 ```
 
 Repeated query parameters select multiple values:
@@ -71,6 +73,16 @@ Use repeated `category` and `who` query parameters for multiple selections,
 semantics; different filters combine with AND semantics. Filters may return
 zero matches without error. `/expenses/export` exports the same filtered
 historical records.
+
+## Recategorizing an expense
+
+To *recategorize an expense* is to replace its assigned category with another
+configured one by hand. `GET /categories` returns the configured categories,
+including ones that no expense uses yet. Each `GET /expenses` item carries an
+`expense_id`; `PATCH /expenses/{expense_id}` with `{"category": "Transport"}`
+returns the updated item. It answers `400` for a category that is not
+configured, `404` for an unknown expense, and `503` when the ledger is
+unavailable. Exports do not include `expense_id`.
 
 ## Frontend application
 

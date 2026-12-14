@@ -8,6 +8,9 @@ from decimal import Decimal
 from io import StringIO
 from typing import Any
 
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.services.dataset_store import ExpenseNotFoundError, LedgerStoreBackend
 from app.services.errors import ServiceError
 
 logger = logging.getLogger("expense_tracker")
@@ -16,8 +19,11 @@ logger = logging.getLogger("expense_tracker")
 class ExpenseHistoryService:
     """Query the durable expense ledger across all uploaded statements."""
 
-    def __init__(self, ledger_store) -> None:
+    def __init__(
+        self, ledger_store: LedgerStoreBackend, allowed_categories: tuple[str, ...]
+    ) -> None:
         self.ledger_store = ledger_store
+        self.allowed_categories = allowed_categories
 
     def _filters(
         self,
@@ -139,6 +145,25 @@ class ExpenseHistoryService:
     def filter_options(self) -> dict[str, list[Any]]:
         return self.ledger_store.expense_filter_options()
 
+    def recategorize_expense(self, expense_id: int, category: str) -> dict[str, Any]:
+        """Replace an expense's category with another configured one."""
+        if category not in self.allowed_categories:
+            raise ServiceError(400, "Invalid category.")
+        log_context = {"operation": "recategorize", "expense_id": expense_id}
+        try:
+            expense = self.ledger_store.update_category(expense_id, category)
+        except ExpenseNotFoundError as exc:
+            logger.warning("expense.not_found", extra=log_context)
+            raise ServiceError(404, "Expense not found.") from exc
+        except SQLAlchemyError as exc:
+            # No traceback: database errors can quote transaction descriptions.
+            logger.error("expense.recategorization_failed", extra=log_context)
+            raise ServiceError(
+                503, "The expense ledger is temporarily unavailable."
+            ) from exc
+        logger.info("expense.recategorized", extra=log_context)
+        return expense
+
     def export_csv(self, **filters: Any) -> tuple[str, bool]:
         categories, people, date_from, date_to = self._filters(
             filters.get("categories"),
@@ -148,9 +173,13 @@ class ExpenseHistoryService:
             filters.get("year"),
             filters.get("month"),
         )
-        rows, _ = self.ledger_store.list_expenses(
+        items, _ = self.ledger_store.list_expenses(
             categories, people, date_from, date_to, offset=0, limit=None
         )
+        rows = [
+            {key: value for key, value in item.items() if key != "expense_id"}
+            for item in items
+        ]
         output = StringIO(newline="")
         fieldnames = (
             list(dict.fromkeys(key for row in rows for key in row))

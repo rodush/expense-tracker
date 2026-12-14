@@ -21,6 +21,7 @@ _SAFE_CONTEXT_FIELDS = {
     "rows",
     "dataset_id",
     "download_id",
+    "expense_id",
     "missing_columns",
     "operation",
     "record_count",

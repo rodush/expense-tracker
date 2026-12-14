@@ -9,9 +9,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App.svelte";
 import {
   buildExportUrl,
+  fetchCategories,
   fetchExpenses,
   fetchFilterOptions,
   fetchSummary,
+  updateExpenseCategory,
   uploadFile,
 } from "./api";
 import { formatTransactionDate } from "./date-format";
@@ -22,6 +24,8 @@ vi.mock("./api", () => ({
   fetchFilterOptions: vi.fn(),
   fetchSummary: vi.fn(),
   buildExportUrl: vi.fn(() => "/expenses/export"),
+  fetchCategories: vi.fn(),
+  updateExpenseCategory: vi.fn(),
 }));
 
 vi.mock("./chart", () => ({
@@ -31,6 +35,7 @@ vi.mock("./chart", () => ({
 
 const rows = [
   {
+    expense_id: 1,
     date: "2026-01-01",
     amount: 12,
     who: "Ava",
@@ -46,6 +51,9 @@ function mockHistory({ items = rows, total_count = items.length } = {}) {
     years: [2026, 2025],
   });
   fetchExpenses.mockResolvedValue({ items, total_count, limit: 25, offset: 0 });
+  fetchCategories.mockResolvedValue({
+    categories: ["Food", "Travel", "Other"],
+  });
   fetchSummary.mockResolvedValue({
     expense_count: items.length,
     total_amount: 12,
@@ -152,6 +160,7 @@ describe("historical expense dashboard", () => {
   it("keeps transaction sorting available", async () => {
     const olderRow = {
       ...rows[0],
+      expense_id: 2,
       date: "2025-01-01",
       amount: 3,
       description: "Older expense",
@@ -321,4 +330,142 @@ it("ignores responses from an older filter request", async () => {
   });
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(screen.queryByText("Stale response")).toBeNull();
+});
+
+describe("recategorizing an expense", () => {
+  const changeButton = () =>
+    screen.findByRole("button", { name: /change category for/i });
+  const categorySelect = () =>
+    screen.queryByRole("combobox", { name: /^Category for/ });
+
+  async function openEditor() {
+    render(App);
+    await fireEvent.click(await changeButton());
+    return categorySelect();
+  }
+
+  it("turns the cell into a dropdown of the configured categories", async () => {
+    mockHistory();
+    const select = await openEditor();
+
+    expect([...select.options].map((option) => option.value)).toEqual([
+      "Food",
+      "Travel",
+      "Other",
+    ]);
+    expect(select.value).toBe("Food");
+    expect(document.activeElement).toBe(select);
+    expect(updateExpenseCategory).not.toHaveBeenCalled();
+  });
+
+  it("saves the selection and refreshes the report without hiding the table", async () => {
+    mockHistory();
+    let finish;
+    updateExpenseCategory.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const select = await openEditor();
+    const reloads = fetchExpenses.mock.calls.length;
+
+    await fireEvent.change(select, { target: { value: "Travel" } });
+
+    expect(updateExpenseCategory).toHaveBeenCalledWith(1, "Travel");
+    expect(select.disabled).toBe(true);
+    expect(select.value).toBe("Travel");
+
+    fetchExpenses.mockImplementation(() => new Promise(() => {}));
+    finish({ ...rows[0], category: "Travel" });
+
+    expect((await changeButton()).textContent).toContain("Travel");
+    await waitFor(() =>
+      expect(fetchExpenses.mock.calls.length).toBeGreaterThan(reloads),
+    );
+    expect(screen.queryByText("Loading report…")).toBeNull();
+    expect(screen.getByRole("table", { name: /current report/ })).toBeTruthy();
+  });
+
+  it.each([
+    ["Escape", (select) => fireEvent.keyDown(select, { key: "Escape" })],
+    ["leaving the cell", (select) => fireEvent.blur(select)],
+  ])("cancels on %s", async (_name, cancel) => {
+    mockHistory();
+    const select = await openEditor();
+
+    await cancel(select);
+
+    await waitFor(() => expect(categorySelect()).toBeNull());
+    expect((await changeButton()).textContent).toContain("Food");
+    expect(updateExpenseCategory).not.toHaveBeenCalled();
+  });
+
+  it("restores the old category and reports a failed save", async () => {
+    mockHistory();
+    updateExpenseCategory.mockRejectedValue(new Error("Ledger unavailable"));
+    const select = await openEditor();
+
+    await fireEvent.change(select, { target: { value: "Travel" } });
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Ledger unavailable",
+    );
+    expect((await changeButton()).textContent).toContain("Food");
+  });
+
+  it("keeps a category that is no longer configured as the current option", async () => {
+    mockHistory({ items: [{ ...rows[0], category: "Retired" }] });
+    const select = await openEditor();
+
+    expect(select.value).toBe("Retired");
+    expect(select.options[0].disabled).toBe(true);
+  });
+
+  it("drops a category filter that no longer matches anything in the ledger", async () => {
+    mockHistory();
+    updateExpenseCategory.mockResolvedValue({
+      ...rows[0],
+      category: "Travel",
+    });
+    render(App);
+    await changeButton();
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Food" }));
+    await fireEvent.click(await changeButton());
+    fetchFilterOptions.mockResolvedValue({
+      categories: ["Travel"],
+      who: ["Ava"],
+      years: [2026],
+    });
+
+    await fireEvent.change(categorySelect(), { target: { value: "Travel" } });
+
+    await waitFor(() =>
+      expect(fetchExpenses).toHaveBeenLastCalledWith(
+        expect.objectContaining({ categories: [], offset: 0 }),
+      ),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("steps back when the edited expense leaves the last page empty", async () => {
+    mockHistory({ total_count: 26 });
+    updateExpenseCategory.mockResolvedValue({
+      ...rows[0],
+      category: "Travel",
+    });
+    render(App);
+    await changeButton();
+    await fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    await fireEvent.click(await changeButton());
+    fetchExpenses.mockResolvedValueOnce({ items: [], total_count: 25 });
+
+    await fireEvent.change(categorySelect(), { target: { value: "Travel" } });
+
+    await waitFor(() =>
+      expect(fetchExpenses).toHaveBeenLastCalledWith(
+        expect.objectContaining({ offset: 0 }),
+      ),
+    );
+  });
 });

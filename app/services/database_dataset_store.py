@@ -9,6 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from app.db.repositories import DatasetRepository
 from app.services.dataset_store import (
     DatasetNotFoundError,
+    ExpenseNotFoundError,
     normalize_rows,
     parse_amount,
 )
@@ -130,7 +131,7 @@ class DatabaseDatasetStore:
                 sort_by=sort_by,
                 sort_direction=sort_direction,
             )
-            return [dict(row.values) for row in rows], total_count
+            return [{**row.values, "expense_id": row.id} for row in rows], total_count
 
     def summarize_expenses(
         self,
@@ -153,3 +154,12 @@ class DatabaseDatasetStore:
             options = DatasetRepository(session).filter_options(owner_id=None)
             options["years"] = [int(year) for year in options["years"]]
             return options
+
+    def update_category(self, expense_id: int, category: str) -> dict[str, object]:
+        with self._session_factory.begin() as session:
+            expense = DatasetRepository(session).update_category(
+                expense_id, category, owner_id=None
+            )
+            if expense is None:
+                raise ExpenseNotFoundError(expense_id)
+            return {**expense.values, "expense_id": expense.id}

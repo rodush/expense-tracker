@@ -7,6 +7,7 @@ from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pandas as pd
 from sqlalchemy.exc import SQLAlchemyError
@@ -294,18 +295,27 @@ class UploadService:
                     extra={"operation": "download", "download_id": download_id},
                 )
                 raise ServiceError(404, "Categorized file not found.") from exc
-        if not output_path.exists():
-            if not can_regenerate:
-                logger.warning(
-                    "download.not_found",
-                    extra={"operation": "download", "download_id": download_id},
-                )
-                raise ServiceError(404, "Categorized file not found.")
-            try:
-                self.downloads_dir.mkdir(parents=True, exist_ok=True)
-                pd.DataFrame(rows or []).to_csv(output_path, index=False)
-            except OSError as exc:
-                raise ServiceError(
-                    503, "The categorized file could not be regenerated."
-                ) from exc
+        if can_regenerate:
+            # Always rewrite: categories can change after an earlier download.
+            self._write_download(output_path, rows or [])
+        elif not output_path.exists():
+            logger.warning(
+                "download.not_found",
+                extra={"operation": "download", "download_id": download_id},
+            )
+            raise ServiceError(404, "Categorized file not found.")
         return output_path
+
+    def _write_download(self, output_path: Path, rows: list[dict[str, Any]]) -> None:
+        """Replace the file atomically, so a concurrent read never sees half of it."""
+        temporary_path = output_path.with_name(f"{output_path.stem}.{uuid4().hex}.tmp")
+        try:
+            self.downloads_dir.mkdir(parents=True, exist_ok=True)
+            pd.DataFrame(rows).to_csv(temporary_path, index=False)
+            temporary_path.replace(output_path)
+        except OSError as exc:
+            raise ServiceError(
+                503, "The categorized file could not be regenerated."
+            ) from exc
+        finally:
+            temporary_path.unlink(missing_ok=True)
