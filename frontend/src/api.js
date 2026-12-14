@@ -85,6 +85,34 @@ export function fetchCategories(signal) {
   return getJson("/categories", "Unable to load categories.", signal);
 }
 
+export function addCategory(name) {
+  return requestJson("/categories", "Unable to add the category.", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+}
+
+export function removeCategory(name) {
+  return requestJson(
+    `/categories?${new URLSearchParams({ name })}`,
+    "Unable to remove the category.",
+    { method: "DELETE" },
+  );
+}
+
+export function renameCategory(name, newName) {
+  return requestJson(
+    `/categories?${new URLSearchParams({ name })}`,
+    "Unable to rename the category.",
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: newName }),
+    },
+  );
+}
+
 export function updateExpenseCategory(expenseId, category) {
   return requestJson(
     `/expenses/${encodeURIComponent(expenseId)}`,

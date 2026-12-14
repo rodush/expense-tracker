@@ -4,6 +4,7 @@ import logging
 from decimal import Decimal
 from typing import Any
 
+from app.services.category_service import CategoryService
 from app.services.csv_export import rows_to_csv
 from app.services.dataset_store import (
     DatasetNotFoundError,
@@ -17,10 +18,16 @@ logger = logging.getLogger("expense_tracker")
 
 class DatasetService:
     def __init__(
-        self, dataset_store: DatasetStoreBackend, allowed_categories: tuple[str, ...]
+        self, dataset_store: DatasetStoreBackend, categories: CategoryService
     ) -> None:
         self.dataset_store = dataset_store
-        self.allowed_categories = allowed_categories
+        self.categories = categories
+
+    def _known_categories(self, rows: list[dict[str, Any]]) -> list[str]:
+        """List assignable categories, then removed ones that rows still use."""
+        names = list(self.categories.catalog().names)
+        used = {str(row["category"]) for row in rows if row.get("category")}
+        return names + sorted(used.difference(names))
 
     def filter_rows(
         self,
@@ -41,7 +48,7 @@ class DatasetService:
         selected_categories = categories or []
         selected_who = people or []
         unknown_categories = sorted(
-            set(selected_categories).difference(self.allowed_categories)
+            set(selected_categories).difference(self._known_categories(rows))
         )
         if unknown_categories:
             raise ServiceError(
@@ -77,7 +84,7 @@ class DatasetService:
 
         def aggregate(field: str) -> list[dict[str, Any]]:
             names = (
-                list(self.allowed_categories)
+                self._known_categories(rows)
                 if field == "category"
                 else sorted(
                     {

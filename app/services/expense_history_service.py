@@ -4,6 +4,7 @@ import logging
 from decimal import Decimal
 from typing import Any
 
+from app.services.category_service import CategoryService
 from app.services.csv_export import rows_to_csv
 from app.services.dataset_store import ExpenseNotFoundError, LedgerStoreBackend
 from app.services.errors import ServiceError
@@ -16,10 +17,10 @@ class ExpenseHistoryService:
     """Query the durable expense ledger across all uploaded statements."""
 
     def __init__(
-        self, ledger_store: LedgerStoreBackend, allowed_categories: tuple[str, ...]
+        self, ledger_store: LedgerStoreBackend, categories: CategoryService
     ) -> None:
         self.ledger_store = ledger_store
-        self.allowed_categories = allowed_categories
+        self.categories = categories
 
     def _resolve(self, filters: ExpenseFilters) -> ExpenseFilters:
         """Check the selected values against the ledger and resolve the dates."""
@@ -100,8 +101,8 @@ class ExpenseHistoryService:
         return self.ledger_store.expense_filter_options()
 
     def recategorize_expense(self, expense_id: int, category: str) -> dict[str, Any]:
-        """Replace an expense's category with another configured one."""
-        if category not in self.allowed_categories:
+        """Replace an expense's category with another assignable one."""
+        if category not in self.categories.catalog().names:
             raise ServiceError(400, "Invalid category.")
         log_context = {"operation": "recategorize", "expense_id": expense_id}
         try:

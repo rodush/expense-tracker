@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.db.models import Dataset, ExpenseRow
+from app.db.models import CategoryRuleSet, Dataset, ExpenseRow
 
 
 class DatasetRepository:
@@ -262,10 +262,29 @@ class DatasetRepository:
         expense = self._session.scalar(statement)
         if expense is None:
             return None
+        self._assign_category(expense, category)
+        return expense
+
+    def rename_category(
+        self, category: str, new_name: str, owner_id: str | None
+    ) -> int:
+        """Move every expense from ``category`` to ``new_name``; return how many."""
+        statement = (
+            select(ExpenseRow)
+            .join(Dataset)
+            .where(ExpenseRow.category == category, Dataset.owner_id == owner_id)
+        )
+        expenses = list(self._session.scalars(statement))
+        for expense in expenses:
+            self._assign_category(expense, new_name)
+        self._session.flush()
+        return len(expenses)
+
+    @staticmethod
+    def _assign_category(expense: ExpenseRow, category: str) -> None:
         expense.category = category
         # A new dict, so that SQLAlchemy detects the change to the JSON column.
         expense.values = {**expense.values, "category": category}
-        return expense
 
     def get(self, dataset_id: str, owner_id: str | None) -> Dataset | None:
         statement = (
@@ -278,3 +297,22 @@ class DatasetRepository:
         if dataset is None:
             return None
         return dataset
+
+
+class CategoryRuleSetRepository:
+    """Persistence operations for the versioned category list."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def latest(self, owner_id: str | None) -> CategoryRuleSet | None:
+        statement = (
+            select(CategoryRuleSet)
+            .where(CategoryRuleSet.owner_id == owner_id)
+            .order_by(CategoryRuleSet.id.desc())
+            .limit(1)
+        )
+        return self._session.scalar(statement)
+
+    def add(self, rules: list[dict[str, Any]], owner_id: str | None) -> None:
+        self._session.add(CategoryRuleSet(owner_id=owner_id, rules=rules))

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -14,12 +15,18 @@ from app.db.session import create_session_factory
 from app.error_handlers import install_error_handlers
 from app.logging_config import configure_logging
 from app.request_logging import install_request_logging
-from app.routers import datasets, uploads
+from app.routers import categories, datasets, uploads
 from app.security import (
     BodySizeLimitMiddleware,
     HostCheckMiddleware,
     SameOriginWritesMiddleware,
     SecurityHeadersMiddleware,
+)
+from app.services.category_service import CategoryService
+from app.services.category_store import (
+    CategoryStore,
+    CategoryStoreBackend,
+    DatabaseCategoryStore,
 )
 from app.services.database_dataset_store import DatabaseDatasetStore
 from app.services.dataset_service import DatasetService
@@ -44,23 +51,11 @@ def create_app(
     data_store: LedgerStoreBackend | None = None,
     categorizer: Categorizer | None = None,
     who_resolver: WhoResolver | None = None,
+    category_store: CategoryStoreBackend | None = None,
 ) -> FastAPI:
     """Build the API and its injectable application services."""
     configure_logging(app_settings.log_level, app_settings.log_format)
 
-    if categorizer is None:
-
-        async def configured_categorizer(
-            rows: list[dict[str, Any]],
-        ) -> list[dict[str, Any]]:
-            return await categorize_dataframe_async(
-                rows,
-                allowed_categories=app_settings.allowed_categories,
-                fallback_category=app_settings.fallback_category,
-                api_key=app_settings.gemini_api_key,
-            )
-
-        categorizer = configured_categorizer
     if who_resolver is None:
 
         def configured_who_resolver(description: str) -> str:
@@ -80,6 +75,33 @@ def create_app(
     else:
         service_store = data_store
 
+    if category_store is None:
+        category_store = (
+            CategoryStore(service_store)
+            if session_factory is None
+            else DatabaseCategoryStore(session_factory)
+        )
+    category_service = CategoryService(
+        category_store,
+        app_settings.allowed_categories,
+        app_settings.fallback_category,
+    )
+
+    if categorizer is None:
+
+        async def configured_categorizer(
+            rows: list[dict[str, Any]],
+        ) -> list[dict[str, Any]]:
+            catalog = await asyncio.to_thread(category_service.catalog)
+            return await categorize_dataframe_async(
+                rows,
+                allowed_categories=catalog.names,
+                fallback_category=catalog.fallback,
+                api_key=app_settings.gemini_api_key,
+            )
+
+        categorizer = configured_categorizer
+
     @asynccontextmanager
     async def lifespan(_application: FastAPI):
         try:
@@ -94,6 +116,7 @@ def create_app(
     application.state.settings = app_settings
     application.state.db_engine = engine
     application.state.db_session_factory = session_factory
+    application.state.category_service = category_service
     application.state.upload_service = UploadService(
         dataset_store=service_store,
         categorize=categorizer,
@@ -102,11 +125,11 @@ def create_app(
     )
     application.state.dataset_service = DatasetService(
         dataset_store=service_store,
-        allowed_categories=app_settings.allowed_categories,
+        categories=category_service,
     )
     application.state.expense_history_service = ExpenseHistoryService(
         ledger_store=service_store,
-        allowed_categories=app_settings.allowed_categories,
+        categories=category_service,
     )
     application.mount(
         "/static",
@@ -150,6 +173,7 @@ def create_app(
 
     application.include_router(uploads.router)
     application.include_router(datasets.router)
+    application.include_router(categories.router)
     return application
 
 

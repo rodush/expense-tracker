@@ -1,6 +1,9 @@
 <script>
   import { onMount } from "svelte";
   import {
+    addCategory,
+    removeCategory,
+    renameCategory,
     uploadFile,
     fetchCategories,
     fetchExpenses,
@@ -9,6 +12,7 @@
     buildExportUrl,
     updateExpenseCategory,
   } from "./api";
+  import CategoryManager from "./components/CategoryManager.svelte";
   import DashboardPanel from "./components/DashboardPanel.svelte";
   import PreviewPanel from "./components/PreviewPanel.svelte";
   import UploadPanel from "./components/UploadPanel.svelte";
@@ -38,7 +42,8 @@
   let totalCount = $state(0);
   let summary = $state(null);
   let categoryOptions = $state([]);
-  let assignableCategories = $state([]);
+  let categoryCatalog = $state(null);
+  const assignableCategories = $derived(categoryCatalog?.categories ?? []);
   let whoOptions = $state([]);
   let years = $state([]);
   let selectedCategories = $state([]);
@@ -49,6 +54,7 @@
   let selectedMonth = $state("");
   let offset = $state(0);
   let activeRequest = 0;
+  let categoryRequest = 0;
 
   function currentFilters(paging = false) {
     return {
@@ -73,15 +79,33 @@
       years = options.years ?? [];
       ledgerHasExpenses =
         years.length > 0 || categoryOptions.length > 0 || whoOptions.length > 0;
-      if (!assignableCategories.length) {
-        const configured = await fetchCategories();
-        assignableCategories = configured.categories ?? [];
-      }
+      await refreshCategories();
     } catch (error) {
       filterError =
         error instanceof Error
           ? error.message
           : "Unable to load expense filters.";
+    }
+  }
+
+  // Only the newest list wins: an older response must not undo a later change.
+  async function refreshCategories() {
+    const requestId = ++categoryRequest;
+    const catalog = await fetchCategories();
+    if (requestId === categoryRequest) categoryCatalog = catalog;
+  }
+
+  async function changeCategories(change) {
+    try {
+      const catalog = await change();
+      categoryRequest += 1;
+      categoryCatalog = catalog;
+      return catalog;
+    } catch (error) {
+      // Another device may have changed the list. If it cannot be reloaded
+      // either, the failure of the change is the one to report.
+      await refreshCategories().catch(() => {});
+      throw error;
     }
   }
 
@@ -148,6 +172,24 @@
       offset = 0;
     }
     await loadHistory({ silent: true });
+  }
+
+  async function renameCategoryEverywhere(name, newName) {
+    const position = assignableCategories.indexOf(name);
+    const catalog = await changeCategories(() => renameCategory(name, newName));
+    // The server may tidy the name; the category keeps its place in the list.
+    const renamed = catalog.categories[position] ?? newName;
+    // Saved expenses now carry the new name, so keep filtering by it.
+    if (selectedCategories.includes(name)) {
+      selectedCategories = [
+        ...new Set(
+          selectedCategories.map((category) =>
+            category === name ? renamed : category,
+          ),
+        ),
+      ];
+    }
+    refreshAfterRecategorizing();
   }
 
   async function changeCategory(row, category) {
@@ -250,14 +292,14 @@
         </p>
       </div>
     {/if}
-    <details bind:this={uploadAccordion} class="upload-accordion">
-      <summary class="upload-accordion-summary">
-        <span class="upload-icon" aria-hidden="true">
+    <details bind:this={uploadAccordion} class="accordion upload-accordion">
+      <summary class="accordion-summary">
+        <span class="accordion-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none">
             <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14v5h14v-5" />
           </svg>
         </span>
-        <span class="upload-accordion-title">
+        <span class="accordion-title">
           <span class="eyebrow">Start here</span>
           <span id="uploadHeading">Upload an expense statement</span>
         </span>
@@ -269,6 +311,15 @@
         onupload={handleUpload}
       />
     </details>
+    {#if categoryCatalog}
+      <CategoryManager
+        categories={assignableCategories}
+        fallbackCategory={categoryCatalog.fallback_category}
+        onadd={(name) => changeCategories(() => addCategory(name))}
+        onremove={(name) => changeCategories(() => removeCategory(name))}
+        onrename={renameCategoryEverywhere}
+      />
+    {/if}
   </section>
 
   {#if uploadMessage}

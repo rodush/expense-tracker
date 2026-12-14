@@ -67,7 +67,8 @@ def _recategorize(client: TestClient, description: str, category: str) -> Any:
 
 def test_lists_the_configured_categories(client: TestClient) -> None:
     assert client.get("/categories").json() == {
-        "categories": ["Food", "Transport", "Utilities", "Shopping", "Other"]
+        "categories": ["Food", "Transport", "Utilities", "Shopping", "Other"],
+        "fallback_category": "Other",
     }
 
 

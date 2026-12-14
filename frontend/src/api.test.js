@@ -7,6 +7,9 @@ import {
   uploadFile,
   fetchCategories,
   updateExpenseCategory,
+  addCategory,
+  removeCategory,
+  renameCategory,
 } from "./api";
 
 afterEach(() => {
@@ -119,6 +122,80 @@ describe("frontend API client", () => {
     expect(fetchMock.mock.calls[0][0]).toBe("/categories");
   });
 
+  it("adds a category", async () => {
+    const catalog = { categories: ["Pets"], fallback_category: "Other" };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue({ ok: true, status: 201, json: async () => catalog });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(addCategory("Pets")).resolves.toEqual(catalog);
+    expect(fetchMock).toHaveBeenCalledWith("/categories", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Pets" }),
+    });
+  });
+
+  it("removes a category whose name has URL characters", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue({ ok: true, json: async () => ({ categories: [] }) });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await removeCategory("Home / DIY & more #1");
+
+    const [url, options] = fetchMock.mock.calls[0];
+    const parsed = new URL(url, "http://localhost");
+    expect(parsed.pathname).toBe("/categories");
+    expect(parsed.searchParams.get("name")).toBe("Home / DIY & more #1");
+    expect(options).toEqual({ method: "DELETE" });
+  });
+
+  it("renames a category whose name has URL characters", async () => {
+    const catalog = { categories: ["Home"], fallback_category: "Other" };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue({ ok: true, json: async () => catalog });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      renameCategory("Home / DIY & more #1", "Home"),
+    ).resolves.toEqual(catalog);
+
+    const [url, options] = fetchMock.mock.calls[0];
+    const parsed = new URL(url, "http://localhost");
+    expect(parsed.pathname).toBe("/categories");
+    expect(parsed.searchParams.get("name")).toBe("Home / DIY & more #1");
+    expect(options).toEqual({
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Home" }),
+    });
+  });
+
+  it.each([
+    ["adding", () => addCategory("Food"), "This category already exists."],
+    ["removing", () => removeCategory("Gone"), "Category not found."],
+    [
+      "renaming",
+      () => renameCategory("Food", "travel"),
+      "Another category already has this name.",
+    ],
+  ])(
+    "reports the server's reason for %s failing",
+    async (_name, call, detail) => {
+      vi.stubGlobal(
+        "fetch",
+        vi
+          .fn()
+          .mockResolvedValue({ ok: false, json: async () => ({ detail }) }),
+      );
+
+      await expect(call()).rejects.toThrow(detail);
+    },
+  );
+
   it("changes the category of one expense", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
@@ -164,6 +241,13 @@ describe("frontend API failures", () => {
       "save",
       () => updateExpenseCategory(1, "Food"),
       "Unable to change the category.",
+    ],
+    ["add", () => addCategory("Pets"), "Unable to add the category."],
+    ["remove", () => removeCategory("Pets"), "Unable to remove the category."],
+    [
+      "rename",
+      () => renameCategory("Pets", "Animals"),
+      "Unable to rename the category.",
     ],
   ];
 

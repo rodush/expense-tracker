@@ -69,7 +69,7 @@ class ExpenseRow(Base):
 
 
 class CategoryRuleSet(Base):
-    """Versioned category configuration storage for a future configuration feature."""
+    """One version of the category list; the newest one applies."""
 
     __tablename__ = "category_rule_sets"
 

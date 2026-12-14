@@ -1,8 +1,14 @@
 ## Category config
 
-Categories and deterministic `who` matching rules are deployment-level
-configuration for this milestone. Per-account settings management will build
-on the persisted configuration model after authentication is introduced.
+The household adds, renames, and removes categories in the web UI. The configured
+list is the starting point, and the fallback category can be renamed but not
+removed. Renaming a category renames it on saved expenses too. One list applies
+to everyone who uses the application. See the
+[ubiquitous language](./ubiquitous-language.md).
+
+Deterministic `who` matching rules remain deployment-level configuration for
+this milestone. Per-account settings management will build on the persisted
+configuration model after authentication is introduced.
 
 ## Transaction author config
 

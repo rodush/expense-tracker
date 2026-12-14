@@ -12,8 +12,11 @@ from sqlalchemy.orm import sessionmaker
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.db.base import Base
+from app.services.category_service import CategoryService
+from app.services.category_store import CategoryStore
 from app.services.database_dataset_store import DatabaseDatasetStore
 from app.services.dataset_service import DatasetService
+from app.services.dataset_store import DatasetStore
 from app.services.expense_filters import ExpenseFilters
 from app.services.expense_history_service import ExpenseHistoryService
 from app.services.upload_service import UploadService
@@ -23,6 +26,11 @@ def _factory(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'datasets.db'}")
     Base.metadata.create_all(engine)
     return engine, sessionmaker(engine, expire_on_commit=False)
+
+
+def _categories(*names: str) -> CategoryService:
+    # These tests never rename a category, so no ledger needs to follow one.
+    return CategoryService(CategoryStore(DatasetStore()), names, names[-1])
 
 
 def test_database_store_is_shared_and_preserves_cents(tmp_path) -> None:
@@ -78,7 +86,7 @@ def test_categorized_download_survives_a_restart(tmp_path) -> None:
             categorize=categorize,
             determine_who=lambda _: "Roman",
         )
-        history = DatasetService(DatabaseDatasetStore(factory), ("Food",))
+        history = DatasetService(DatabaseDatasetStore(factory), _categories("Food"))
         content = history.download_csv(payload["download_id"])
         rows = list(csv.DictReader(StringIO(content, newline="")))
 
@@ -156,7 +164,7 @@ def test_overlapping_exports_add_only_new_rows_and_history_survives_restart(
         assert resolved_people == ["Grocery", "Train", "Grocery"]
 
         restarted_history = ExpenseHistoryService(
-            DatabaseDatasetStore(factory), allowed_categories=("Food", "Other")
+            DatabaseDatasetStore(factory), _categories("Food", "Other")
         )
         july = restarted_history.list_expenses(ExpenseFilters(year=2026, month=7))
         assert july["total_count"] == 1
@@ -187,7 +195,7 @@ def test_database_sort_is_global_and_stable_across_pages(tmp_path) -> None:
                 for index, amount in enumerate([30, 2, 10, 2])
             ]
         )
-        service = ExpenseHistoryService(store, allowed_categories=("Food",))
+        service = ExpenseHistoryService(store, _categories("Food"))
         first = service.list_expenses(
             ExpenseFilters(), sort_by="amount", sort_direction="asc", limit=2
         )
