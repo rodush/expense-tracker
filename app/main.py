@@ -8,7 +8,6 @@ from typing import Any
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.config import Settings, settings
 from app.db.session import create_session_factory
@@ -18,6 +17,7 @@ from app.request_logging import install_request_logging
 from app.routers import datasets, uploads
 from app.security import (
     BodySizeLimitMiddleware,
+    HostCheckMiddleware,
     SameOriginWritesMiddleware,
     SecurityHeadersMiddleware,
 )
@@ -118,9 +118,7 @@ def create_app(
     application.add_middleware(BodySizeLimitMiddleware)
     application.add_middleware(SameOriginWritesMiddleware)
     application.add_middleware(
-        TrustedHostMiddleware,
-        allowed_hosts=list(app_settings.allowed_hosts),
-        www_redirect=False,
+        HostCheckMiddleware, allowed_hosts=app_settings.allowed_hosts
     )
     install_request_logging(application)
     application.add_middleware(SecurityHeadersMiddleware)

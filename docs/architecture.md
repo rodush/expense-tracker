@@ -29,15 +29,18 @@ zero new records and do not categorize known transactions again.
 
 The current ledger belongs to one trusted household; authentication and per-account
 ownership remain milestone 5 work. Deploy only on a trusted private network.
-The supplied Compose mapping publishes HTTP on host loopback. Remote access must
+The supplied Compose mapping publishes HTTP on host loopback; setting
+`APP_BIND_ADDRESS=0.0.0.0` opens it to a trusted local network. Remote access must
 use an SSH tunnel or private VPN, with no public proxy forwarding to the service.
+See [Access from other devices](../README.md#access-from-other-devices).
 All history, dataset, upload, and download routes share this boundary.
 Container networks must also be restricted to trusted workloads.
 
 A private network does not stop a browser inside it from being driven by another
 website, so the server also:
 
-- serves only the host names in `ALLOWED_HOSTS` (against DNS rebinding);
+- serves only private IP addresses and the host names in `ALLOWED_HOSTS`
+  (against DNS rebinding);
 - refuses `POST` and `PATCH` requests that a browser marks as coming from another
   site (`403`), and grants no cross-origin (CORS) access;
 - sends a Content-Security-Policy, forbids framing, and disables response caching

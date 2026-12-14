@@ -6,10 +6,14 @@ someone on that network from being used by another website to reach it.
 
 from __future__ import annotations
 
+import ipaddress
+import re
+from collections.abc import Sequence
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException
 from starlette.datastructures import Headers, MutableHeaders
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -25,6 +29,41 @@ _CONTENT_SECURITY_POLICY = (
 )
 # FastAPI's interactive documentation loads its assets from a CDN.
 _DOCUMENTATION_PATHS = frozenset({"/docs", "/redoc", "/docs/oauth2-redirect"})
+# A Host header holding an IPv4 or bracketed IPv6 address and an optional port.
+_ADDRESS_HOST = re.compile(r"(?:\[([0-9a-fA-F:.]+)\]|([0-9.]+))(?::\d+)?")
+
+
+def _is_private_address(host: str) -> bool:
+    match = _ADDRESS_HOST.fullmatch(host)
+    if match is None:
+        return False
+    try:
+        address = ipaddress.ip_address(match[1] or match[2])
+    except ValueError:
+        return False
+    return address.is_private
+
+
+class HostCheckMiddleware:
+    """Serve private network addresses and the configured host names only.
+
+    DNS rebinding needs a domain name that the attacker controls, so a request
+    addressed to a private IP address cannot come from it.
+    """
+
+    def __init__(self, app: ASGIApp, allowed_hosts: Sequence[str]) -> None:
+        self.app = app
+        self.named_hosts = TrustedHostMiddleware(
+            app, allowed_hosts=list(allowed_hosts), www_redirect=False
+        )
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and _is_private_address(
+            Headers(scope=scope).get("host", "")
+        ):
+            await self.app(scope, receive, send)
+            return
+        await self.named_hosts(scope, receive, send)
 
 
 class SecurityHeadersMiddleware:

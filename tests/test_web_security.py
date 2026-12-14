@@ -193,3 +193,35 @@ def test_reconfiguring_text_logging_does_not_duplicate_output(monkeypatch) -> No
     create_app(data_store=DatasetStore())
 
     assert len(root_logger.handlers) == 1
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["192.168.1.122:8000", "10.0.0.5", "172.16.4.2:80", "[fd00::5]:8000"],
+)
+def test_is_reachable_by_private_network_address(client, host) -> None:
+    response = _upload(client, {"Host": host, "Origin": f"http://{host}"})
+
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "8.8.8.8",
+        "[::ffff:8.8.8.8]",
+        "192.168.1.122.attacker.example",
+        "attacker.example@192.168.1.122",
+        "[not-an-address]",
+    ],
+)
+def test_rejects_hosts_that_only_resemble_private_addresses(client, host) -> None:
+    assert client.get("/expenses", headers={"Host": host}).status_code == 400
+
+
+def test_rejects_writes_from_another_device_on_the_network(client) -> None:
+    response = _upload(
+        client, {"Host": "192.168.1.122:8000", "Origin": "http://192.168.1.66"}
+    )
+
+    assert response.status_code == 403
