@@ -12,6 +12,9 @@ The workflow is:
 3. **Browse history**: the dashboard combines records from every import. Filter
    by category, person, date range, or quick month/year selection. Export the
    filtered results or the full history.
+4. **Correct a category**: click a category in the transaction table and pick
+   another one. It is saved at once, and totals, chart, filters and exports
+   follow. Escape or clicking elsewhere cancels.
 
 Uploads are limited to 5 MiB. The route reads at most 5 MiB plus one byte before
 service validation rejects oversized files with HTTP 413. Multipart parsing may

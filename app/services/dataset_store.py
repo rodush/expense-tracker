@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import threading
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
@@ -55,6 +56,10 @@ class DatasetNotFoundError(KeyError):
     """Raised when an import batch is missing."""
 
 
+class ExpenseNotFoundError(KeyError):
+    """Raised when a ledger expense is missing."""
+
+
 class DatasetStoreBackend(Protocol):
     def create(self, rows: Iterable[Mapping[str, Any]]) -> str: ...
 
@@ -97,10 +102,13 @@ class LedgerStoreBackend(DatasetStoreBackend, Protocol):
 
     def expense_filter_options(self) -> dict[str, list[Any]]: ...
 
+    def update_category(self, expense_id: int, category: str) -> dict[str, Any]: ...
+
 
 @dataclass
 class _StoredDataset:
     rows: list[dict[str, Any]]
+    expense_ids: list[int]
 
 
 class DatasetStore:
@@ -110,6 +118,7 @@ class DatasetStore:
         self._datasets: dict[str, _StoredDataset] = {}
         self._imports_by_hash: dict[str, dict[str, Any]] = {}
         self._record_keys: set[str] = set()
+        self._expense_ids = itertools.count(1)
         self._lock = threading.Lock()
 
     def clear(self) -> None:
@@ -122,8 +131,12 @@ class DatasetStore:
     def create(self, rows: Iterable[Mapping[str, Any]]) -> str:
         dataset_id = str(uuid.uuid4())
         with self._lock:
-            self._datasets[dataset_id] = _StoredDataset(rows=normalize_rows(rows))
+            self._datasets[dataset_id] = self._new_dataset(normalize_rows(rows))
         return dataset_id
+
+    def _new_dataset(self, rows: list[dict[str, Any]]) -> _StoredDataset:
+        expense_ids = [next(self._expense_ids) for _ in rows]
+        return _StoredDataset(rows=rows, expense_ids=expense_ids)
 
     def get(self, dataset_id: str) -> list[dict[str, Any]]:
         with self._lock:
@@ -160,7 +173,7 @@ class DatasetStore:
             ]
             dataset_id = str(uuid.uuid4())
             inserted_rows = [row for _, row in new_rows]
-            self._datasets[dataset_id] = _StoredDataset(rows=inserted_rows)
+            self._datasets[dataset_id] = self._new_dataset(inserted_rows)
             self._record_keys.update(key for key, _ in new_rows)
             duplicate_count = row_count - len(inserted_rows)
             self._imports_by_hash[source_hash] = {
@@ -188,7 +201,9 @@ class DatasetStore:
         selected_people = set(people)
         with self._lock:
             rows = [
-                row.copy() for batch in self._datasets.values() for row in batch.rows
+                {**row, "expense_id": expense_id}
+                for batch in self._datasets.values()
+                for row, expense_id in zip(batch.rows, batch.expense_ids, strict=True)
             ]
         filtered = [
             row
@@ -254,6 +269,15 @@ class DatasetStore:
             "who": sorted({str(row["who"]) for row in rows if row.get("who")}),
             "years": years,
         }
+
+    def update_category(self, expense_id: int, category: str) -> dict[str, Any]:
+        with self._lock:
+            for batch in self._datasets.values():
+                for row, stored_id in zip(batch.rows, batch.expense_ids, strict=True):
+                    if stored_id == expense_id:
+                        row["category"] = category
+                        return {**row, "expense_id": expense_id}
+        raise ExpenseNotFoundError(expense_id)
 
 
 dataset_store = DatasetStore()

@@ -5,6 +5,8 @@ import {
   fetchFilterOptions,
   fetchSummary,
   uploadFile,
+  fetchCategories,
+  updateExpenseCategory,
 } from "./api";
 
 afterEach(() => {
@@ -104,5 +106,46 @@ describe("frontend API client", () => {
     expect(query.getAll("category")).toEqual(["Food"]);
     expect(query.getAll("who")).toEqual(["Ava"]);
     expect(query.get("date_from")).toBe("2026-01-01");
+  });
+
+  it("loads the categories an expense can be given", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ categories: ["Food"] }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(fetchCategories()).resolves.toEqual({ categories: ["Food"] });
+    expect(fetchMock.mock.calls[0][0]).toBe("/categories");
+  });
+
+  it("changes the category of one expense", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ expense_id: 7, category: "Food" }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await updateExpenseCategory(7, "Food");
+
+    expect(fetchMock).toHaveBeenCalledWith("/expenses/7", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ category: "Food" }),
+    });
+  });
+
+  it.each([
+    [async () => ({ detail: "Invalid category." }), "Invalid category."],
+    [
+      async () => {
+        throw new SyntaxError("Unexpected token");
+      },
+      "Unable to change the category.",
+    ],
+  ])("reports a rejected category change", async (json, message) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, json }));
+
+    await expect(updateExpenseCategory(7, "Food")).rejects.toThrow(message);
   });
 });

@@ -247,6 +247,22 @@ class DatasetRepository:
             conditions.append(ExpenseRow.transaction_date <= date_to)
         return conditions
 
+    def update_category(
+        self, expense_id: int, category: str, owner_id: str | None
+    ) -> ExpenseRow | None:
+        statement = (
+            select(ExpenseRow)
+            .join(Dataset)
+            .where(ExpenseRow.id == expense_id, Dataset.owner_id == owner_id)
+        )
+        expense = self._session.scalar(statement)
+        if expense is None:
+            return None
+        expense.category = category
+        # A new dict, so that SQLAlchemy detects the change to the JSON column.
+        expense.values = {**expense.values, "category": category}
+        return expense
+
     def get(self, dataset_id: str, owner_id: str | None) -> Dataset | None:
         statement = (
             select(Dataset)

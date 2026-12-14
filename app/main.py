@@ -106,7 +106,10 @@ def create_app(
         dataset_store=service_store,
         allowed_categories=app_settings.allowed_categories,
     )
-    application.state.expense_history_service = ExpenseHistoryService(service_store)
+    application.state.expense_history_service = ExpenseHistoryService(
+        ledger_store=service_store,
+        allowed_categories=app_settings.allowed_categories,
+    )
     application.mount(
         "/static",
         StaticFiles(directory=Path(__file__).parent / "static"),

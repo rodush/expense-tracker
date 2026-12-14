@@ -159,7 +159,9 @@ def test_overlapping_exports_add_only_new_rows_and_history_survives_restart(
         assert categorized == ["Grocery", "Train", "Grocery"]
         assert resolved_people == ["Grocery", "Train", "Grocery"]
 
-        restarted_history = ExpenseHistoryService(DatabaseDatasetStore(factory))
+        restarted_history = ExpenseHistoryService(
+            DatabaseDatasetStore(factory), allowed_categories=("Food", "Other")
+        )
         july = restarted_history.list_expenses(year=2026, month=7)
         assert july["total_count"] == 1
         assert july["items"][0]["description"] == "Train"
@@ -184,7 +186,7 @@ def test_database_sort_is_global_and_stable_across_pages(tmp_path) -> None:
                 for index, amount in enumerate([30, 2, 10, 2])
             ]
         )
-        service = ExpenseHistoryService(store)
+        service = ExpenseHistoryService(store, allowed_categories=("Food",))
         first = service.list_expenses(sort_by="amount", sort_direction="asc", limit=2)
         second = service.list_expenses(
             sort_by="amount", sort_direction="asc", offset=2, limit=2

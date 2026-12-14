@@ -25,6 +25,10 @@ two truly identical purchases cannot always be distinguished across different
 files. If the bank supplies a stable reference, use it as the record key in a
 future schema revision.
 
+A category changed by hand is stored on the expense record and replaces the
+assigned one. Importing the same or an overlapping statement again does not
+overwrite it, because only unknown records are categorized.
+
 ## Local development
 
 From the repository root, install the locked Python dependencies, including

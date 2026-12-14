@@ -3,14 +3,21 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Path, Query
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
 from app.dependencies import get_dataset_service, get_expense_history_service
 from app.services.dataset_service import DatasetService
 from app.services.expense_history_service import ExpenseHistoryService
 
 router = APIRouter()
+
+MAX_EXPENSE_ID = 2**31 - 1
+
+
+class CategoryChange(BaseModel):
+    category: str
 
 
 @router.get("/expenses")
@@ -87,6 +94,22 @@ def export_expenses(
             "Content-Disposition": f'attachment; filename="expenses-{suffix}.csv"'
         },
     )
+
+
+@router.get("/categories")
+def assignable_categories(
+    service: Annotated[ExpenseHistoryService, Depends(get_expense_history_service)],
+) -> dict[str, list[str]]:
+    return {"categories": list(service.allowed_categories)}
+
+
+@router.patch("/expenses/{expense_id}")
+def recategorize_expense(
+    expense_id: Annotated[int, Path(ge=1, le=MAX_EXPENSE_ID)],
+    change: CategoryChange,
+    service: Annotated[ExpenseHistoryService, Depends(get_expense_history_service)],
+) -> dict[str, Any]:
+    return service.recategorize_expense(expense_id, change.category)
 
 
 @router.get("/datasets/{dataset_id}/summary")

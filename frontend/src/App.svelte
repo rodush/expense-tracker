@@ -2,10 +2,12 @@
   import { onMount } from "svelte";
   import {
     uploadFile,
+    fetchCategories,
     fetchExpenses,
     fetchFilterOptions,
     fetchSummary,
     buildExportUrl,
+    updateExpenseCategory,
   } from "./api";
   import DashboardPanel from "./components/DashboardPanel.svelte";
   import PreviewPanel from "./components/PreviewPanel.svelte";
@@ -36,6 +38,7 @@
   let totalCount = $state(0);
   let summary = $state(null);
   let categoryOptions = $state([]);
+  let assignableCategories = $state([]);
   let whoOptions = $state([]);
   let years = $state([]);
   let selectedCategories = $state([]);
@@ -70,6 +73,10 @@
       years = options.years ?? [];
       ledgerHasExpenses =
         years.length > 0 || categoryOptions.length > 0 || whoOptions.length > 0;
+      if (!assignableCategories.length) {
+        const configured = await fetchCategories();
+        assignableCategories = configured.categories ?? [];
+      }
     } catch (error) {
       filterError =
         error instanceof Error
@@ -78,14 +85,22 @@
     }
   }
 
-  async function loadHistory() {
-    const requestId = ++activeRequest;
-    isLoadingHistory = true;
-    historyError = "";
+  function clearReport() {
     rows = [];
     summary = null;
+  }
+
+  // A silent load keeps the current report on screen until the new one arrives.
+  async function loadHistory({ silent = false } = {}) {
+    const requestId = ++activeRequest;
+    historyError = "";
+    if (!silent) {
+      isLoadingHistory = true;
+      clearReport();
+    }
     if (dateFrom && dateTo && dateFrom > dateTo) {
       historyError = "The start date must not be after the end date.";
+      clearReport();
       isLoadingHistory = false;
       return;
     }
@@ -96,6 +111,11 @@
         fetchSummary(filters),
       ]);
       if (requestId !== activeRequest) return;
+      if (!page.items?.length && page.total_count > 0 && offset > 0) {
+        offset = Math.max(0, offset - pageSize);
+        await loadHistory({ silent });
+        return;
+      }
       rows = page.items ?? [];
       totalCount = page.total_count ?? 0;
       summary = totals;
@@ -111,9 +131,31 @@
         error instanceof Error
           ? error.message
           : "Unable to load saved expenses.";
+      clearReport();
     } finally {
       if (requestId === activeRequest) isLoadingHistory = false;
     }
+  }
+
+  async function refreshAfterRecategorizing() {
+    await refreshFilterOptions();
+    // Filtering by a category that left the ledger is rejected by the API.
+    const remaining = selectedCategories.filter((category) =>
+      categoryOptions.includes(category),
+    );
+    if (remaining.length !== selectedCategories.length) {
+      selectedCategories = remaining;
+      offset = 0;
+    }
+    await loadHistory({ silent: true });
+  }
+
+  async function changeCategory(row, category) {
+    const updated = await updateExpenseCategory(row.expense_id, category);
+    rows = rows.map((item) =>
+      item.expense_id === updated.expense_id ? updated : item,
+    );
+    refreshAfterRecategorizing();
   }
 
   function handleFilterChange(kind = "categories") {
@@ -294,6 +336,8 @@
         {filteredDownloadUrl}
         onprevious={previousPage}
         onnext={nextPage}
+        categories={assignableCategories}
+        oncategorychange={changeCategory}
       />
     {/if}
   </section>
