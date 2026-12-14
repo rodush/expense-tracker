@@ -223,6 +223,16 @@ body > header.site-header {
   display: none;
 }
 
+/* Replaces Pico's chevron with a plus or minus sign. */
+.accordion-summary::after,
+.filter-card-summary::after {
+  width: auto;
+  height: auto;
+  float: none;
+  transform: none;
+  background-image: none;
+}
+
 .accordion-summary::after {
   margin-left: auto;
   color: var(--green-dark);
