@@ -77,7 +77,7 @@ def create_app(
 
     if category_store is None:
         category_store = (
-            CategoryStore()
+            CategoryStore(service_store)
             if session_factory is None
             else DatabaseCategoryStore(session_factory)
         )

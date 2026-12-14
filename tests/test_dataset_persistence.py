@@ -16,6 +16,7 @@ from app.services.category_service import CategoryService
 from app.services.category_store import CategoryStore
 from app.services.database_dataset_store import DatabaseDatasetStore
 from app.services.dataset_service import DatasetService
+from app.services.dataset_store import DatasetStore
 from app.services.expense_filters import ExpenseFilters
 from app.services.expense_history_service import ExpenseHistoryService
 from app.services.upload_service import UploadService
@@ -28,7 +29,8 @@ def _factory(tmp_path):
 
 
 def _categories(*names: str) -> CategoryService:
-    return CategoryService(CategoryStore(), names, names[-1])
+    # These tests never rename a category, so no ledger needs to follow one.
+    return CategoryService(CategoryStore(DatasetStore()), names, names[-1])
 
 
 def test_database_store_is_shared_and_preserves_cents(tmp_path) -> None:

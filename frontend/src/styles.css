@@ -276,8 +276,9 @@ body > header.site-header {
 .category-list li {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 0.45rem 1rem;
   margin: 0;
   padding: 0.45rem 0.65rem;
   border: 1px solid var(--line);
@@ -292,9 +293,46 @@ body > header.site-header {
   overflow-wrap: anywhere;
 }
 
+.category-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
 .category-list small {
   color: var(--muted);
-  text-align: right;
+}
+
+/* Long names push the buttons onto their own line in narrow columns. */
+.category-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.35rem;
+  margin-left: auto;
+}
+
+.category-rename {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  width: 100%;
+  margin: 0;
+}
+
+.category-rename input {
+  flex: 1 1 7rem;
+  min-width: 0;
+  height: auto;
+  margin: 0;
+  padding: 0.35rem 0.5rem;
+  font-size: inherit;
+}
+
+.category-rename .error-message {
+  flex-basis: 100%;
+  margin: 0;
 }
 
 .category-form {

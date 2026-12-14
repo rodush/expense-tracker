@@ -3,6 +3,7 @@
   import {
     addCategory,
     removeCategory,
+    renameCategory,
     uploadFile,
     fetchCategories,
     fetchExpenses,
@@ -99,6 +100,7 @@
       const catalog = await change();
       categoryRequest += 1;
       categoryCatalog = catalog;
+      return catalog;
     } catch (error) {
       // Another device may have changed the list. If it cannot be reloaded
       // either, the failure of the change is the one to report.
@@ -170,6 +172,24 @@
       offset = 0;
     }
     await loadHistory({ silent: true });
+  }
+
+  async function renameCategoryEverywhere(name, newName) {
+    const position = assignableCategories.indexOf(name);
+    const catalog = await changeCategories(() => renameCategory(name, newName));
+    // The server may tidy the name; the category keeps its place in the list.
+    const renamed = catalog.categories[position] ?? newName;
+    // Saved expenses now carry the new name, so keep filtering by it.
+    if (selectedCategories.includes(name)) {
+      selectedCategories = [
+        ...new Set(
+          selectedCategories.map((category) =>
+            category === name ? renamed : category,
+          ),
+        ),
+      ];
+    }
+    refreshAfterRecategorizing();
   }
 
   async function changeCategory(row, category) {
@@ -297,6 +317,7 @@
         fallbackCategory={categoryCatalog.fallback_category}
         onadd={(name) => changeCategories(() => addCategory(name))}
         onremove={(name) => changeCategories(() => removeCategory(name))}
+        onrename={renameCategoryEverywhere}
       />
     {/if}
   </section>

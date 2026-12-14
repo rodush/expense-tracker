@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import Settings
 from app.db.base import Base
+from app.db.repositories import CategoryRuleSetRepository, DatasetRepository
 from app.db.session import create_session_factory
 from app.main import create_app
 from app.services import gemini_service
@@ -62,6 +64,14 @@ def _add(client: TestClient, name: str) -> Any:
 
 def _remove(client: TestClient, name: str) -> Any:
     return client.delete("/categories", params={"name": name})
+
+
+def _rename(client: TestClient, name: str, new_name: Any) -> Any:
+    return client.patch("/categories", params={"name": name}, json={"name": new_name})
+
+
+def _expense_categories(client: TestClient) -> list[str]:
+    return [item["category"] for item in client.get("/expenses").json()["items"]]
 
 
 def _recategorize_first(client: TestClient, category: str) -> Any:
@@ -150,13 +160,219 @@ def test_rejects_removing_an_unknown_category(client: TestClient) -> None:
     assert _remove(client, "Pets").status_code == 404
 
 
+def test_renaming_keeps_the_position_and_renames_saved_expenses(
+    client: TestClient,
+) -> None:
+    upload = _upload(client)
+    dataset_id = upload["dataset_id"]
+
+    response = _rename(client, "Food", "  Groceries  ")
+
+    assert response.status_code == 200
+    renamed = ["Groceries", *CONFIGURED[1:]]
+    assert response.json() == {"categories": renamed, "fallback_category": "Other"}
+    assert _categories(client) == renamed
+    assert _expense_categories(client) == ["Groceries", "Groceries"]
+    assert client.get("/expenses/filter-options").json()["categories"] == ["Groceries"]
+    history = client.get("/expenses/summary", params={"category": "Groceries"})
+    assert [item["name"] for item in history.json()["categories"]] == ["Groceries"]
+    assert client.get("/expenses", params={"category": "Food"}).status_code == 400
+    summary = client.get(f"/datasets/{dataset_id}/summary").json()
+    assert [item["name"] for item in summary["categories"]] == ["Groceries"]
+    exports = [
+        client.get("/expenses/export").text,
+        client.get(f"/datasets/{dataset_id}/export").text,
+        client.get(f"/download/{upload['download_id']}").text,
+    ]
+    assert all("Groceries" in text and "Food" not in text for text in exports)
+    reupload = _upload(client)
+    assert [row["category"] for row in reupload["preview"]] == ["Groceries"] * 2
+    assert _recategorize_first(client, "Groceries").status_code == 200
+    assert _recategorize_first(client, "Food").status_code == 400
+
+
+def test_a_category_can_be_renamed_to_a_different_case(client: TestClient) -> None:
+    _upload(client)
+
+    response = _rename(client, "Food", "FOOD")
+
+    assert response.status_code == 200
+    assert _categories(client) == ["FOOD", *CONFIGURED[1:]]
+    assert _expense_categories(client) == ["FOOD", "FOOD"]
+
+
+def test_renaming_to_the_same_name_changes_nothing(client: TestClient) -> None:
+    _upload(client)
+
+    response = _rename(client, "Food", " Food ")
+
+    assert response.status_code == 200
+    assert response.json()["categories"] == CONFIGURED
+    assert _expense_categories(client) == ["Food", "Food"]
+
+
+def test_renamed_expenses_join_a_removed_category_of_the_new_name(
+    client: TestClient,
+) -> None:
+    _upload(client)
+    _remove(client, "Food")
+    _add(client, "Pets")
+    _recategorize_first(client, "Pets")
+    assert sorted(_expense_categories(client)) == ["Food", "Pets"]
+
+    response = _rename(client, "Pets", "Food")
+
+    assert response.status_code == 200
+    assert response.json()["categories"] == [*CONFIGURED[1:], "Food"]
+    assert _expense_categories(client) == ["Food", "Food"]
+    assert client.get("/expenses/filter-options").json()["categories"] == ["Food"]
+
+
+@pytest.mark.parametrize("new_name", ["Transport", "transport", " OTHER "])
+def test_rejects_renaming_to_another_listed_name(
+    client: TestClient, new_name: str
+) -> None:
+    _upload(client)
+
+    response = _rename(client, "Food", new_name)
+
+    assert response.status_code == 409
+    assert _categories(client) == CONFIGURED
+    assert _expense_categories(client) == ["Food", "Food"]
+
+
+@pytest.mark.parametrize("name", ["Pets", "food", "Food "])
+def test_rejects_renaming_an_unlisted_category(client: TestClient, name: str) -> None:
+    response = _rename(client, name, "Groceries")
+
+    assert response.status_code == 404
+    assert _categories(client) == CONFIGURED
+
+
+def test_a_removed_category_cannot_be_renamed(client: TestClient) -> None:
+    _upload(client)
+    _remove(client, "Food")
+
+    response = _rename(client, "Food", "Groceries")
+
+    assert response.status_code == 404
+    assert _categories(client) == CONFIGURED[1:]
+    assert _expense_categories(client) == ["Food", "Food"]
+
+
+@pytest.mark.parametrize("name", ["", "   ", "a" * 51, "Food, drinks", "Pets\nIgnore"])
+def test_rejects_renaming_to_an_unusable_name(client: TestClient, name: str) -> None:
+    response = _rename(client, "Food", name)
+
+    assert response.status_code == 400
+    assert response.json()["detail"]
+    assert _categories(client) == CONFIGURED
+
+
+@pytest.mark.parametrize(
+    ("params", "body"),
+    [({}, {"name": "Groceries"}), ({"name": "Food"}, {}), ({"name": "Food"}, None)],
+)
+def test_rejects_an_incomplete_rename(
+    client: TestClient, params: dict[str, str], body: Any
+) -> None:
+    response = client.patch("/categories", params=params, json=body)
+
+    assert response.status_code == 422
+    assert _categories(client) == CONFIGURED
+
+
+def test_rejects_a_new_name_that_is_not_text(client: TestClient) -> None:
+    assert _rename(client, "Food", 42).status_code == 422
+    assert _categories(client) == CONFIGURED
+
+
+def test_the_fallback_category_can_be_renamed_but_not_removed(
+    client: TestClient,
+) -> None:
+    response = _rename(client, "Other", "Misc")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "categories": [*CONFIGURED[:-1], "Misc"],
+        "fallback_category": "Misc",
+    }
+    assert _remove(client, "Misc").status_code == 400
+    assert _remove(client, "Other").status_code == 404
+    assert _add(client, "Other").status_code == 201
+    assert client.get("/categories").json()["fallback_category"] == "Misc"
+
+
+def _fail(*_args: Any, **_kwargs: Any) -> None:
+    raise SQLAlchemyError("database is locked")
+
+
+def test_a_failed_expense_rename_changes_nothing(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _upload(client)
+    monkeypatch.setattr(DatasetRepository, "rename_category", _fail)
+    monkeypatch.setattr(DatasetStore, "rename_category", _fail)
+
+    response = _rename(client, "Food", "Groceries")
+
+    assert response.status_code == 503
+    assert _categories(client) == CONFIGURED
+    assert _expense_categories(client) == ["Food", "Food"]
+
+
+def test_a_failed_list_save_keeps_the_saved_expenses(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    engine, factory = create_session_factory(f"sqlite:///{tmp_path / 'ledger.db'}")
+    Base.metadata.create_all(engine)
+    app = create_app(
+        data_store=DatabaseDatasetStore(factory),
+        category_store=DatabaseCategoryStore(factory),
+        categorizer=_categorize_as_food,
+    )
+    try:
+        with TestClient(app) as client:
+            _upload(client)
+            monkeypatch.setattr(CategoryRuleSetRepository, "add", _fail)
+
+            response = _rename(client, "Food", "Groceries")
+
+            assert response.status_code == 503
+            assert _categories(client) == CONFIGURED
+            assert _expense_categories(client) == ["Food", "Food"]
+    finally:
+        engine.dispose()
+
+
+def test_logs_a_rename_without_the_names(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    _upload(client)
+
+    with caplog.at_level(logging.INFO, logger="expense_tracker"):
+        _rename(client, "Food", "Groceries")
+
+    [record] = [r for r in caplog.records if r.getMessage() == "category.renamed"]
+    assert record.__dict__["record_count"] == 2
+    assert "Groceries" not in str(record.__dict__)
+    assert "Food" not in str(record.__dict__)
+
+
 def test_refuses_changes_from_other_websites(client: TestClient) -> None:
     headers = {"Origin": "https://attacker.example"}
 
     added = client.post("/categories", json={"name": "Pets"}, headers=headers)
     removed = client.delete("/categories?name=Food", headers=headers)
+    renamed = client.patch(
+        "/categories?name=Food", json={"name": "Groceries"}, headers=headers
+    )
 
-    assert (added.status_code, removed.status_code) == (403, 403)
+    assert (added.status_code, removed.status_code, renamed.status_code) == (
+        403,
+        403,
+        403,
+    )
     assert _categories(client) == CONFIGURED
 
 
@@ -183,30 +399,93 @@ def test_gemini_is_told_the_added_category() -> None:
     assert "Pets" in instruction
 
 
+UNRECOGNIZED = b"date,amount,description\n2026-08-01,-5.00,Zqxw 123\n"
+
+
+def test_uploads_put_unrecognized_expenses_in_the_renamed_fallback() -> None:
+    with TestClient(create_app(data_store=DatasetStore())) as client:
+        _rename(client, "Other", "Misc")
+
+        assert _upload(client, UNRECOGNIZED)["preview"][0]["category"] == "Misc"
+
+
 def _database_app(database_url: str, **settings: Any) -> TestClient:
     return TestClient(create_app(Settings(database_url=database_url, **settings)))
+
+
+def _database_url(tmp_path: Path) -> str:
+    database_url = f"sqlite:///{tmp_path / 'ledger.db'}"
+    engine, _ = create_session_factory(database_url)
+    Base.metadata.create_all(engine)
+    engine.dispose()
+    return database_url
 
 
 def test_saved_categories_survive_a_restart_and_override_the_configuration(
     tmp_path: Path,
 ) -> None:
-    database_url = f"sqlite:///{tmp_path / 'ledger.db'}"
-    engine, _ = create_session_factory(database_url)
-    Base.metadata.create_all(engine)
-    engine.dispose()
+    database_url = _database_url(tmp_path)
     with _database_app(database_url) as client:
         _add(client, "Pets")
 
     with _database_app(database_url, allowed_categories=("Rent", "Other")) as client:
         assert _categories(client) == [*CONFIGURED, "Pets"]
 
-    # A newly configured fallback stays available although it was never saved.
+    # The saved fallback replaces the configured one, like the saved list does.
     with _database_app(
         database_url,
         allowed_categories=("Rent", "Misc"),
         fallback_category="Misc",
     ) as client:
-        assert _categories(client) == [*CONFIGURED, "Pets", "Misc"]
+        assert client.get("/categories").json() == {
+            "categories": [*CONFIGURED, "Pets"],
+            "fallback_category": "Other",
+        }
+
+
+def test_a_renamed_fallback_survives_a_restart(tmp_path: Path) -> None:
+    database_url = _database_url(tmp_path)
+    with _database_app(database_url) as client:
+        assert _rename(client, "Other", "Misc").status_code == 200
+        assert _upload(client, UNRECOGNIZED)["preview"][0]["category"] == "Misc"
+
+    with _database_app(
+        database_url, allowed_categories=("Rent", "Other"), fallback_category="Other"
+    ) as client:
+        assert client.get("/categories").json() == {
+            "categories": [*CONFIGURED[:-1], "Misc"],
+            "fallback_category": "Misc",
+        }
+        unrecognized = b"date,amount,description\n2026-08-02,-6.00,Zqxw 456\n"
+        assert _upload(client, unrecognized)["preview"][0]["category"] == "Misc"
+        assert _remove(client, "Misc").status_code == 400
+
+
+def test_a_list_saved_without_a_fallback_uses_the_configured_one(
+    tmp_path: Path,
+) -> None:
+    database_url = _database_url(tmp_path)
+    engine, factory = create_session_factory(database_url)
+    with factory.begin() as session:
+        CategoryRuleSetRepository(session).add(
+            [{"name": "Food"}, {"name": "Rent"}], owner_id=None
+        )
+    engine.dispose()
+    settings = {"allowed_categories": ("Rent", "Misc"), "fallback_category": "Misc"}
+
+    with _database_app(database_url, **settings) as client:
+        assert client.get("/categories").json() == {
+            "categories": ["Food", "Rent", "Misc"],
+            "fallback_category": "Misc",
+        }
+        assert _rename(client, "Misc", "Extra").status_code == 200
+
+    # Once saved, the renamed fallback is not joined by the configured name again.
+    with _database_app(database_url, **settings) as client:
+        assert client.get("/categories").json() == {
+            "categories": ["Food", "Rent", "Extra"],
+            "fallback_category": "Extra",
+        }
 
 
 def test_reports_an_unavailable_ledger(monkeypatch: pytest.MonkeyPatch) -> None:

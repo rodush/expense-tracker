@@ -114,6 +114,10 @@ class LedgerStoreBackend(DatasetStoreBackend, Protocol):
 
     def update_category(self, expense_id: int, category: str) -> dict[str, Any]: ...
 
+    def rename_category(self, category: str, new_name: str) -> int:
+        """Move every expense from ``category`` to ``new_name``; return how many."""
+        ...
+
 
 @dataclass
 class _StoredDataset:
@@ -291,3 +295,16 @@ class DatasetStore:
                         row["category"] = category
                         return {**row, "expense_id": expense_id}
         raise ExpenseNotFoundError(expense_id)
+
+    def rename_category(self, category: str, new_name: str) -> int:
+        with self._lock:
+            # Recorded imports share these rows, so re-uploads show the new name.
+            renamed = [
+                row
+                for batch in self._datasets.values()
+                for row in batch.rows
+                if row.get("category") == category
+            ]
+            for row in renamed:
+                row["category"] = new_name
+        return len(renamed)

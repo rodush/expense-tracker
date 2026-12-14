@@ -46,6 +46,28 @@ class CategoryCatalog:
             self, names=tuple(existing for existing in self.names if existing != name)
         )
 
+    def rename(self, name: str, new_name: str) -> CategoryCatalog:
+        """Give a listed category a new name in the same position.
+
+        The new name may differ from the current one only in case; the fallback
+        keeps its role under its new name.
+        """
+        if name not in self.names:
+            raise ServiceError(404, "Category not found.")
+        new_name = _validated_name(new_name)
+        if any(
+            existing != name and existing.casefold() == new_name.casefold()
+            for existing in self.names
+        ):
+            raise ServiceError(409, "This category already exists.")
+        return replace(
+            self,
+            names=tuple(
+                new_name if existing == name else existing for existing in self.names
+            ),
+            fallback=new_name if self.fallback == name else self.fallback,
+        )
+
 
 def _validated_name(name: str) -> str:
     name = name.strip()

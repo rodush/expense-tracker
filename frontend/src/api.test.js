@@ -9,6 +9,7 @@ import {
   updateExpenseCategory,
   addCategory,
   removeCategory,
+  renameCategory,
 } from "./api";
 
 afterEach(() => {
@@ -151,9 +152,36 @@ describe("frontend API client", () => {
     expect(options).toEqual({ method: "DELETE" });
   });
 
+  it("renames a category whose name has URL characters", async () => {
+    const catalog = { categories: ["Home"], fallback_category: "Other" };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue({ ok: true, json: async () => catalog });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      renameCategory("Home / DIY & more #1", "Home"),
+    ).resolves.toEqual(catalog);
+
+    const [url, options] = fetchMock.mock.calls[0];
+    const parsed = new URL(url, "http://localhost");
+    expect(parsed.pathname).toBe("/categories");
+    expect(parsed.searchParams.get("name")).toBe("Home / DIY & more #1");
+    expect(options).toEqual({
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Home" }),
+    });
+  });
+
   it.each([
     ["adding", () => addCategory("Food"), "This category already exists."],
     ["removing", () => removeCategory("Gone"), "Category not found."],
+    [
+      "renaming",
+      () => renameCategory("Food", "travel"),
+      "Another category already has this name.",
+    ],
   ])(
     "reports the server's reason for %s failing",
     async (_name, call, detail) => {
@@ -216,6 +244,11 @@ describe("frontend API failures", () => {
     ],
     ["add", () => addCategory("Pets"), "Unable to add the category."],
     ["remove", () => removeCategory("Pets"), "Unable to remove the category."],
+    [
+      "rename",
+      () => renameCategory("Pets", "Animals"),
+      "Unable to rename the category.",
+    ],
   ];
 
   it.each(calls)(

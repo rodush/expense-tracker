@@ -34,13 +34,19 @@ overwrite it, because only unknown records are categorized.
 
 The `category_rule_sets` table holds the category list, one row per version.
 `rules` is a JSON array in list order, such as
-`[{"name": "Food"}, {"name": "Other"}]`, and `owner_id` is null until accounts
-exist. Every addition or removal inserts a new row with the whole list, and the
-row with the highest `id` applies. Earlier rows are kept and not read. The table
-belongs to the initial schema, so no new migration is needed.
+`[{"name": "Food"}, {"name": "Other", "fallback": true}]`, and `owner_id` is null
+until accounts exist. `"fallback": true` marks the fallback category; other
+entries leave the key out. Every addition, removal, or rename inserts a new row
+with the whole list, and the row with the highest `id` applies. Earlier rows are
+kept and not read. The table belongs to the initial schema, so no new migration
+is needed.
 
-While the table is empty, `CATEGORIES` applies. To go back to the configured
-list, back up the database and delete the saved versions:
+While the table is empty, `CATEGORIES` and `FALLBACK_CATEGORY` apply. A saved
+list replaces `CATEGORIES`, and its marked fallback replaces
+`FALLBACK_CATEGORY`. A list saved without a marked entry, by a release before
+renaming existed, uses `FALLBACK_CATEGORY` and gains that name at the end if it
+lacks it; the next change saves the mark. To go back to the configured list, back
+up the database and delete the saved versions:
 
 ```sql
 DELETE FROM category_rule_sets WHERE owner_id IS NULL;
@@ -51,6 +57,12 @@ or instances share a database, two changes made at the same moment can lose one
 of them.
 
 Removing a category changes this list only; `expense_rows` is not rewritten.
+
+Renaming a category also rewrites `expense_rows`: every row whose `category` is
+the old name, compared exactly, gets the new name in both the `category` column
+and the `category` key of `values`. The new list version and the rewritten rows
+are committed in one transaction, so a failure leaves both unchanged. The
+category list and the ledger must therefore live in the same database.
 
 ## Local development
 

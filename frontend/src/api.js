@@ -101,6 +101,18 @@ export function removeCategory(name) {
   );
 }
 
+export function renameCategory(name, newName) {
+  return requestJson(
+    `/categories?${new URLSearchParams({ name })}`,
+    "Unable to rename the category.",
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: newName }),
+    },
+  );
+}
+
 export function updateExpenseCategory(expenseId, category) {
   return requestJson(
     `/expenses/${encodeURIComponent(expenseId)}`,

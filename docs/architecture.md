@@ -113,39 +113,58 @@ historical records.
 The household defines which categories expenses can be assigned to. The terms
 are defined in [the ubiquitous language](./product/ubiquitous-language.md).
 
-All three routes answer with the whole category list:
+All four routes answer with the whole category list:
 
 ```json
 {"categories": ["Food", "Transport", "Other"], "fallback_category": "Other"}
 ```
 
 `fallback_category` is always one of `categories`. Names keep the order in which
-they were configured or added.
+they were configured or added; a renamed category keeps its position.
 
 | Request | Success | Failures |
 |---|---|---|
 | `GET /categories` | `200` | `503` |
 | `POST /categories` with `{"name": "Pets"}` | `201` | `400`, `409`, `422`, `403`, `503` |
 | `DELETE /categories?name=Pets` | `200` | `400`, `404`, `422`, `403`, `503` |
+| `PATCH /categories?name=Pets` with `{"name": "Animals"}` | `200` | `400`, `404`, `409`, `422`, `403`, `503` |
 
 - Adding trims surrounding whitespace. It answers `400` for an empty name, one
   longer than 50 characters, one containing a comma or a non-printable character
   (including line breaks and non-breaking spaces), or when the list already holds
   100 categories, and `409` for a name already listed, ignoring case.
-- Removing takes the name as a query parameter, because it may contain slashes.
-  It must match exactly, including case. It answers `400` for the fallback
-  category and `404` for a name that is not listed.
-- `422` means the name is missing or is not a string; `detail` is then a list of
+- Removing and renaming take the current name as a query parameter, because it
+  may contain slashes. It must match a listed name exactly, including case.
+  Removing answers `400` for the fallback category and `404` for a name that is
+  not listed.
+- Renaming checks the new name in the body as adding does: it is trimmed and
+  answers `400` for an unusable name. It answers `404` when the current name is
+  not listed, including a removed category, and `409` when the new name matches
+  another listed category, ignoring case. The new name may differ from the
+  current one only in case, such as `food` to `Food`. The same name, after
+  trimming, changes nothing and answers `200`. Renaming the fallback category
+  keeps it the fallback, and `fallback_category` returns the new name.
+- `422` means a name is missing or is not a string; `detail` is then a list of
   validation errors rather than a string. `403` means a browser sent the request
   for another website. `503` means the database is unavailable.
 
-The `CATEGORIES` setting applies until the list is first changed. The saved list
-then replaces it, and later changes to the setting have no effect. The
-`FALLBACK_CATEGORY` setting always applies: it is appended if the saved list does
-not contain it.
+The `CATEGORIES` and `FALLBACK_CATEGORY` settings apply until the list is first
+changed. The saved list and its fallback then replace them, and later changes to
+the settings have no effect. A list saved before the fallback was saved with it
+uses `FALLBACK_CATEGORY`, appended if the list does not contain it.
 
 Uploads are categorized with the list as it is when categorization starts, both
-by Gemini and by the local rules.
+by Gemini and by the local rules; unrecognized expenses get the current fallback
+category.
+
+### Renamed categories
+
+Renaming a category rewrites every saved expense that has the current name. The
+list and the expenses change together or, on failure, not at all. Afterwards
+history, filter options, summaries, dataset summaries, exports, downloads, and
+the preview of a repeated upload show only the new name, and filters accept only
+the new name. Expenses that already had the new name as a removed category stay
+under it, together with the renamed ones.
 
 ### Removed categories
 

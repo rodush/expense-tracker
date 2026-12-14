@@ -1,7 +1,8 @@
 ## Category config
 
-The household adds and removes categories in the web UI. The configured list is
-the starting point, and the fallback category cannot be removed. One list applies
+The household adds, renames, and removes categories in the web UI. The configured
+list is the starting point, and the fallback category can be renamed but not
+removed. Renaming a category renames it on saved expenses too. One list applies
 to everyone who uses the application. See the
 [ubiquitous language](./ubiquitous-language.md).
 

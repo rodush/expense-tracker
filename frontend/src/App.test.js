@@ -15,6 +15,7 @@ import {
   fetchFilterOptions,
   fetchSummary,
   removeCategory,
+  renameCategory,
   updateExpenseCategory,
   uploadFile,
 } from "./api";
@@ -30,6 +31,7 @@ vi.mock("./api", () => ({
   updateExpenseCategory: vi.fn(),
   addCategory: vi.fn(),
   removeCategory: vi.fn(),
+  renameCategory: vi.fn(),
 }));
 
 vi.mock("./chart", () => ({
@@ -778,5 +780,239 @@ describe("managing categories", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(listed()).toEqual(["Food", "Other", "Pets"]);
+  });
+
+  describe("renaming", () => {
+    const renameButton = (name) =>
+      screen.queryByRole("button", { name: `Rename ${name}` });
+    const renameInput = (name) =>
+      screen.queryByRole("textbox", { name: `New name for ${name}` });
+    const saveButton = () => screen.getByRole("button", { name: "Save" });
+    const cancelButton = () => screen.getByRole("button", { name: "Cancel" });
+
+    async function startRenaming(name) {
+      renameButton(name).focus();
+      await fireEvent.click(renameButton(name));
+      return renameInput(name);
+    }
+
+    // The server answers the rename, and later list reloads, with the result.
+    function serverRenamesTo(result) {
+      renameCategory.mockResolvedValue(result);
+      fetchCategories.mockResolvedValue(result);
+    }
+
+    async function enterNewName(input, name) {
+      await fireEvent.input(input, { target: { value: name } });
+      input.focus();
+      await fireEvent.submit(input.closest("form"));
+    }
+
+    it("offers every category, including the fallback, for renaming", async () => {
+      mockHistory();
+      await openManager();
+
+      expect(renameButton("Food")).toBeTruthy();
+      expect(renameButton("Travel")).toBeTruthy();
+      expect(renameButton("Other")).toBeTruthy();
+      expect(
+        screen.getByText(/keeps past expenses as they are/).textContent,
+      ).toContain("Renaming a category also renames it on past expenses");
+    });
+
+    it("edits one name at a time, starting from the current one", async () => {
+      mockHistory();
+      await openManager();
+
+      const input = await startRenaming("Food");
+
+      expect(input.value).toBe("Food");
+      expect(document.activeElement).toBe(input);
+      expect([input.selectionStart, input.selectionEnd]).toEqual([0, 4]);
+      expect(saveButton().type).toBe("submit");
+      expect(renameButton("Food")).toBeNull();
+      expect(listed()).toEqual(["Travel", "Other"]);
+
+      await startRenaming("Travel");
+
+      expect(renameInput("Food")).toBeNull();
+      expect(renameInput("Travel")).toBeTruthy();
+      expect(listed()).toEqual(["Food", "Other"]);
+    });
+
+    it("renames a category in place and returns focus to it", async () => {
+      mockHistory();
+      await openManager();
+      serverRenamesTo(catalog("Meals", "Travel", "Other"));
+      const input = await startRenaming("Food");
+
+      await enterNewName(input, "Meals");
+
+      expect(renameCategory).toHaveBeenCalledWith("Food", "Meals");
+      await waitFor(() =>
+        expect(listed()).toEqual(["Meals", "Travel", "Other"]),
+      );
+      expect(renameInput("Food")).toBeNull();
+      await waitFor(() =>
+        expect(document.activeElement).toBe(renameButton("Meals")),
+      );
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("renames the fallback category, which stays protected", async () => {
+      mockHistory();
+      await openManager();
+      serverRenamesTo({
+        categories: ["Food", "Travel", "Misc"],
+        fallback_category: "Misc",
+      });
+
+      await enterNewName(await startRenaming("Other"), "Misc");
+
+      await waitFor(() => expect(listed()).toEqual(["Food", "Travel", "Misc"]));
+      expect(
+        screen.getByText("Default for unrecognized expenses").closest("li")
+          .textContent,
+      ).toContain("Misc");
+      expect(removeButton("Misc")).toBeNull();
+      expect(renameButton("Misc")).toBeTruthy();
+    });
+
+    it("disables the controls while a rename is pending", async () => {
+      mockHistory();
+      const save = deferred();
+      renameCategory.mockReturnValue(save.promise);
+      await openManager();
+      const input = await startRenaming("Food");
+
+      await enterNewName(input, "Meals");
+
+      for (const control of [
+        input,
+        saveButton(),
+        cancelButton(),
+        renameButton("Travel"),
+        removeButton("Travel"),
+        addButton(),
+      ]) {
+        expect(control.disabled).toBe(true);
+      }
+
+      fetchCategories.mockResolvedValue(catalog("Meals", "Travel", "Other"));
+      save.resolve(catalog("Meals", "Travel", "Other"));
+
+      await waitFor(() => expect(renameButton("Meals").disabled).toBe(false));
+      expect(removeButton("Travel").disabled).toBe(false);
+    });
+
+    it("keeps the new name and shows why it was rejected", async () => {
+      mockHistory();
+      renameCategory.mockRejectedValue(
+        new Error("Another category already has this name."),
+      );
+      await openManager();
+      const input = await startRenaming("Food");
+
+      await enterNewName(input, "travel");
+
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toBe("Another category already has this name.");
+      expect(renameInput("Food")).toBe(input);
+      expect(input.value).toBe("travel");
+      expect(input.getAttribute("aria-describedby")).toBe(alert.id);
+      await waitFor(() => expect(input.disabled).toBe(false));
+      expect(document.activeElement).toBe(input);
+      expect(listed()).toEqual(["Travel", "Other"]);
+    });
+
+    it("closes the editor when the category was renamed elsewhere", async () => {
+      mockHistory();
+      renameCategory.mockRejectedValue(new Error("Category not found."));
+      await openManager();
+      const input = await startRenaming("Food");
+      fetchCategories.mockResolvedValue(
+        catalog("Groceries", "Travel", "Other"),
+      );
+
+      await enterNewName(input, "Meals");
+
+      expect((await screen.findByRole("alert")).textContent).toBe(
+        "Category not found.",
+      );
+      expect(renameInput("Food")).toBeNull();
+      expect(listed()).toEqual(["Groceries", "Travel", "Other"]);
+      await waitFor(() =>
+        expect(document.activeElement).toBe(renameButton("Groceries")),
+      );
+    });
+
+    it.each([
+      ["Escape", (input) => fireEvent.keyDown(input, { key: "Escape" })],
+      ["Cancel", () => fireEvent.click(cancelButton())],
+      [
+        "saving an unchanged name",
+        (input) => fireEvent.submit(input.closest("form")),
+      ],
+    ])("closes the editor on %s without a request", async (_name, close) => {
+      mockHistory();
+      await openManager();
+      const input = await startRenaming("Food");
+      await fireEvent.input(input, { target: { value: "Food" } });
+
+      await close(input);
+
+      await waitFor(() => expect(renameInput("Food")).toBeNull());
+      expect(listed()).toEqual(["Food", "Travel", "Other"]);
+      expect(document.activeElement).toBe(renameButton("Food"));
+      expect(renameCategory).not.toHaveBeenCalled();
+    });
+
+    it("refreshes the report and keeps filtering by the renamed category", async () => {
+      mockHistory();
+      await openManager();
+      await screen.findByText("<img src=x onerror=alert(1)>");
+      // The server tidies the name; the category keeps its place.
+      serverRenamesTo(catalog("Meals", "Travel", "Other"));
+      await fireEvent.click(screen.getByRole("checkbox", { name: "Food" }));
+      await waitFor(() =>
+        expect(fetchExpenses).toHaveBeenLastCalledWith(
+          expect.objectContaining({ categories: ["Food"] }),
+        ),
+      );
+      const optionLoads = fetchFilterOptions.mock.calls.length;
+      const summaryLoads = fetchSummary.mock.calls.length;
+      fetchFilterOptions.mockResolvedValue({
+        categories: ["Meals", "Travel"],
+        who: ["Ava", "Mia"],
+        years: [2026, 2025],
+      });
+      fetchExpenses.mockResolvedValue({
+        items: [{ ...rows[0], category: "Meals" }],
+        total_count: 1,
+      });
+
+      await enterNewName(await startRenaming("Food"), " Meals ");
+
+      expect(renameCategory).toHaveBeenCalledWith("Food", " Meals ");
+      await waitFor(() =>
+        expect(fetchExpenses).toHaveBeenLastCalledWith(
+          expect.objectContaining({ categories: ["Meals"] }),
+        ),
+      );
+      expect(fetchFilterOptions.mock.calls.length).toBeGreaterThan(optionLoads);
+      expect(fetchSummary.mock.calls.length).toBeGreaterThan(summaryLoads);
+      await waitFor(() =>
+        expect(screen.getByRole("checkbox", { name: "Meals" }).checked).toBe(
+          true,
+        ),
+      );
+      expect(screen.queryByRole("checkbox", { name: "Food" })).toBeNull();
+      expect(
+        (await screen.findByRole("button", { name: /change category for/i }))
+          .textContent,
+      ).toContain("Meals");
+      expect(screen.queryByText("Loading report…")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
   });
 });

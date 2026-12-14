@@ -32,10 +32,16 @@ def add_category(category: NewCategory, service: Categories) -> dict[str, Any]:
     return _payload(service.add(category.name))
 
 
+# Names are query parameters, because a name may contain slashes.
 @router.delete("/categories")
 def remove_category(
-    # A query parameter, because a name may contain slashes.
-    name: Annotated[str, Query()],
-    service: Categories,
+    name: Annotated[str, Query()], service: Categories
 ) -> dict[str, Any]:
     return _payload(service.remove(name))
+
+
+@router.patch("/categories")
+def rename_category(
+    name: Annotated[str, Query()], category: NewCategory, service: Categories
+) -> dict[str, Any]:
+    return _payload(service.rename(name, category.name))

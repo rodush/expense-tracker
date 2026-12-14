@@ -166,3 +166,9 @@ class DatabaseDatasetStore:
             if expense is None:
                 raise ExpenseNotFoundError(expense_id)
             return {**expense.values, "expense_id": expense.id}
+
+    def rename_category(self, category: str, new_name: str) -> int:
+        with self._session_factory.begin() as session:
+            return DatasetRepository(session).rename_category(
+                category, new_name, owner_id=None
+            )
