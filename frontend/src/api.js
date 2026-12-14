@@ -1,12 +1,33 @@
-export async function uploadFile(file) {
-  const formData = new FormData();
-  formData.append("file", file);
-  const response = await fetch("/upload", { method: "POST", body: formData });
-  const payload = await response.json();
-  if (!response.ok) {
-    throw new Error(payload.detail || "Upload failed.");
+// Resolves to the response payload, or rejects with a message fit for display.
+async function requestJson(url, fallbackMessage, options) {
+  let response;
+  try {
+    response = await fetch(url, options);
+  } catch (error) {
+    if (error.name === "AbortError") throw error;
+    throw new Error(
+      "Cannot reach the server. Check the connection and retry.",
+      {
+        cause: error,
+      },
+    );
+  }
+  // A proxy or a crashed server may answer with something other than JSON.
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || payload === null) {
+    const detail = payload?.detail;
+    throw new Error(typeof detail === "string" ? detail : fallbackMessage);
   }
   return payload;
+}
+
+export function uploadFile(file) {
+  const formData = new FormData();
+  formData.append("file", file);
+  return requestJson("/upload", "Upload failed.", {
+    method: "POST",
+    body: formData,
+  });
 }
 
 function buildFilterParams(filters = {}, { paging = false } = {}) {
@@ -28,13 +49,8 @@ function buildFilterParams(filters = {}, { paging = false } = {}) {
   return params;
 }
 
-async function getJson(url, fallbackMessage, signal) {
-  const response = await fetch(url, { signal });
-  const payload = await response.json();
-  if (!response.ok) {
-    throw new Error(payload.detail || fallbackMessage);
-  }
-  return payload;
+function getJson(url, fallbackMessage, signal) {
+  return requestJson(url, fallbackMessage, { signal });
 }
 
 export function fetchExpenses(filters, signal) {
@@ -69,15 +85,14 @@ export function fetchCategories(signal) {
   return getJson("/categories", "Unable to load categories.", signal);
 }
 
-export async function updateExpenseCategory(expenseId, category) {
-  const response = await fetch(`/expenses/${expenseId}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ category }),
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(payload.detail || "Unable to change the category.");
-  }
-  return payload;
+export function updateExpenseCategory(expenseId, category) {
+  return requestJson(
+    `/expenses/${encodeURIComponent(expenseId)}`,
+    "Unable to change the category.",
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ category }),
+    },
+  );
 }

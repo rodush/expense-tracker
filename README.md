@@ -48,7 +48,12 @@ export WHO_UNMATCHED_LABEL=General
 export DATABASE_URL=sqlite:///./expense-tracker.db
 export LOG_LEVEL=INFO
 export LOG_FORMAT=json
+export ALLOWED_HOSTS='localhost,127.0.0.1,[::1]'
 ```
+
+`ALLOWED_HOSTS` lists the host names, without ports, under which the app may be
+reached; it defaults to the loopback names shown above. Requests for any other
+name are refused with HTTP 400, so add the name or IP address you use over a VPN.
 
 ### Build and run applications
 
@@ -193,6 +198,7 @@ container-local SQLite database for persistent production data.
 docker build -t expense-categorizer .
 docker run --rm -p 127.0.0.1:8000:8000 \
   -e DATABASE_URL \
+  -e ALLOWED_HOSTS \
   -e CATEGORIES=Food,Transport,Utilities,Shopping,Other \
   -e GEMINI_API_KEY=YOUR_GEMINI_API_KEY \
   expense-categorizer
@@ -221,10 +227,11 @@ podman build --format docker -t expense-categorizer .
 
 The image builds the frontend with the locked npm dependencies and uses the
 locked Python dependencies from `uv.lock`. It does not enable Uvicorn's
-development reload mode and includes a Docker health check. Use
-`GET /health` for liveness and `GET /ready` for readiness monitoring. Both
-endpoints are local-runtime checks and do not replace an external load balancer
-or process supervisor.
+development reload mode, runs as an unprivileged user (UID `10001`), and
+includes a Docker health check. A SQLite database on a mounted volume must be
+writable by that user. Use `GET /health` for liveness and `GET /ready` for
+readiness monitoring: the latter answers `503` until the database is reachable
+and migrated. Neither replaces an external load balancer or process supervisor.
 
 This release has no authentication or dataset ownership enforcement. Run it only
 on a trusted private network for one household. Compose and the Docker command

@@ -8,92 +8,69 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.dependencies import get_dataset_service, get_expense_history_service
+from app.routers.responses import csv_attachment
 from app.services.dataset_service import DatasetService
+from app.services.expense_filters import ExpenseFilters
 from app.services.expense_history_service import ExpenseHistoryService
 
 router = APIRouter()
 
 MAX_EXPENSE_ID = 2**31 - 1
+MAX_OFFSET = 2**31 - 1
 
 
 class CategoryChange(BaseModel):
     category: str
 
 
-@router.get("/expenses")
-def list_expenses(
-    service: Annotated[ExpenseHistoryService, Depends(get_expense_history_service)],
+def expense_filters(
     category: Annotated[list[str] | None, Query()] = None,
     who: Annotated[list[str] | None, Query()] = None,
     date_from: date | None = None,
     date_to: date | None = None,
     year: int | None = None,
     month: int | None = None,
-    offset: Annotated[int, Query(ge=0)] = 0,
-    limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    sort_by: Literal["date", "amount", "who", "category", "description"] = "date",
-    sort_direction: Literal["asc", "desc"] = "desc",
-) -> dict[str, Any]:
-    return service.list_expenses(
-        category,
-        who,
-        date_from,
-        date_to,
-        year,
-        month,
-        offset,
-        limit,
-        sort_by,
-        sort_direction,
-    )
-
-
-@router.get("/expenses/summary")
-def expenses_summary(
-    service: Annotated[ExpenseHistoryService, Depends(get_expense_history_service)],
-    category: Annotated[list[str] | None, Query()] = None,
-    who: Annotated[list[str] | None, Query()] = None,
-    date_from: date | None = None,
-    date_to: date | None = None,
-    year: int | None = None,
-    month: int | None = None,
-) -> dict[str, Any]:
-    return service.summary(category, who, date_from, date_to, year, month)
-
-
-@router.get("/expenses/filter-options")
-def expense_filter_options(
-    service: Annotated[ExpenseHistoryService, Depends(get_expense_history_service)],
-) -> dict[str, Any]:
-    return service.filter_options()
-
-
-@router.get("/expenses/export")
-def export_expenses(
-    service: Annotated[ExpenseHistoryService, Depends(get_expense_history_service)],
-    category: Annotated[list[str] | None, Query()] = None,
-    who: Annotated[list[str] | None, Query()] = None,
-    date_from: date | None = None,
-    date_to: date | None = None,
-    year: int | None = None,
-    month: int | None = None,
-) -> StreamingResponse:
-    content, filtered = service.export_csv(
-        categories=category,
-        people=who,
+) -> ExpenseFilters:
+    return ExpenseFilters(
+        categories=category or [],
+        people=who or [],
         date_from=date_from,
         date_to=date_to,
         year=year,
         month=month,
     )
-    suffix = "filtered" if filtered else "all"
-    return StreamingResponse(
-        iter([content]),
-        media_type="text/csv",
-        headers={
-            "Content-Disposition": f'attachment; filename="expenses-{suffix}.csv"'
-        },
-    )
+
+
+Filters = Annotated[ExpenseFilters, Depends(expense_filters)]
+History = Annotated[ExpenseHistoryService, Depends(get_expense_history_service)]
+
+
+@router.get("/expenses")
+def list_expenses(
+    service: History,
+    filters: Filters,
+    offset: Annotated[int, Query(ge=0, le=MAX_OFFSET)] = 0,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    sort_by: Literal["date", "amount", "who", "category", "description"] = "date",
+    sort_direction: Literal["asc", "desc"] = "desc",
+) -> dict[str, Any]:
+    return service.list_expenses(filters, offset, limit, sort_by, sort_direction)
+
+
+@router.get("/expenses/summary")
+def expenses_summary(service: History, filters: Filters) -> dict[str, Any]:
+    return service.summary(filters)
+
+
+@router.get("/expenses/filter-options")
+def expense_filter_options(service: History) -> dict[str, Any]:
+    return service.filter_options()
+
+
+@router.get("/expenses/export")
+def export_expenses(service: History, filters: Filters) -> StreamingResponse:
+    suffix = "filtered" if filters.is_filtered else "all"
+    return csv_attachment(service.export_csv(filters), f"expenses-{suffix}.csv")
 
 
 @router.get("/categories")
@@ -131,12 +108,4 @@ def export_dataset(
 ) -> StreamingResponse:
     content, filtered = service.export_csv(dataset_id, category, who)
     suffix = "filtered" if filtered else "full"
-    return StreamingResponse(
-        iter([content]),
-        media_type="text/csv",
-        headers={
-            "Content-Disposition": (
-                f'attachment; filename="dataset_{dataset_id}-{suffix}.csv"'
-            )
-        },
-    )
+    return csv_attachment(content, f"dataset_{dataset_id}-{suffix}.csv")

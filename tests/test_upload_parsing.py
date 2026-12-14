@@ -38,14 +38,12 @@ def clear_test_store() -> None:
 def _override_upload_service(
     monkeypatch: pytest.MonkeyPatch,
     categorize=None,
-    downloads_dir: Path | None = None,
 ) -> UploadService:
     configured_service: UploadService = app.state.upload_service
     service = UploadService(
         dataset_store=configured_service.dataset_store,
         categorize=categorize or configured_service.categorize,
         determine_who=configured_service.determine_who,
-        downloads_dir=downloads_dir or configured_service.downloads_dir,
     )
     monkeypatch.setitem(app.dependency_overrides, get_upload_service, lambda: service)
     return service
@@ -102,19 +100,17 @@ def test_upload_uses_configured_transaction_date_format() -> None:
         dataset_store=DatasetStore(),
         categorize=_categorize,
         determine_who=lambda _description: "General",
-        downloads_dir=Path.cwd(),
         transaction_date_format="%d/%m/%Y",
     )
 
-    _, _, normalized_rows = asyncio.run(
-        configured_service._process_new_upload(
+    payload = asyncio.run(
+        configured_service.process_upload(
             "expenses.csv",
             b"date,amount,description\n01/07/2026,-15.50,Coffee\n",
-            ".csv",
         )
     )
 
-    assert normalized_rows[0]["date"] == "2026-07-01"
+    assert payload["preview"][0]["date"] == "2026-07-01"
 
 
 def test_upload_filters_credits_before_categorization_and_uses_absolute_debits(
@@ -154,7 +150,7 @@ def test_upload_filters_credits_before_categorization_and_uses_absolute_debits(
 
 
 def test_reuploading_identical_input_reuses_processed_data(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client
+    monkeypatch: pytest.MonkeyPatch, client
 ) -> None:
     categorized_batches: list[list[dict[str, Any]]] = []
 
@@ -164,7 +160,7 @@ def test_reuploading_identical_input_reuses_processed_data(
         categorized_batches.append(rows)
         return [{**row, "category": "Food"} for row in rows]
 
-    _override_upload_service(monkeypatch, categorize=categorize, downloads_dir=tmp_path)
+    _override_upload_service(monkeypatch, categorize=categorize)
     csv_content = b"date,amount,description\n2026-07-01,-15.50,Coffee\n"
 
     first_response = client.post(
@@ -238,28 +234,6 @@ def test_upload_rejects_path_traversal_filename(client) -> None:
 
     assert response.status_code == 400
     assert "invalid filename" in response.json()["detail"].lower()
-
-
-def test_upload_returns_retryable_error_when_output_cannot_be_saved(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client
-) -> None:
-    output_path = tmp_path / "not-a-directory"
-    output_path.write_text("blocking path", encoding="utf-8")
-    _override_upload_service(monkeypatch, downloads_dir=output_path)
-
-    response = client.post(
-        "/upload",
-        files={
-            "file": (
-                "expenses.csv",
-                b"date,amount,description\n2026-07-01,15.50,Coffee\n",
-                "text/csv",
-            )
-        },
-    )
-
-    assert response.status_code == 503
-    assert "retry" in response.json()["detail"].lower()
 
 
 def test_upload_rejects_malformed_spreadsheet_content(client) -> None:

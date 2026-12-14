@@ -13,6 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.db.base import Base
 from app.services.database_dataset_store import DatabaseDatasetStore
+from app.services.dataset_service import DatasetService
+from app.services.expense_filters import ExpenseFilters
 from app.services.expense_history_service import ExpenseHistoryService
 from app.services.upload_service import UploadService
 
@@ -52,7 +54,7 @@ def test_database_store_is_shared_and_preserves_cents(tmp_path) -> None:
         engine.dispose()
 
 
-def test_categorized_download_can_be_rebuilt_after_file_loss(tmp_path) -> None:
+def test_categorized_download_survives_a_restart(tmp_path) -> None:
     engine, factory = _factory(tmp_path)
 
     async def categorize(rows):
@@ -64,7 +66,6 @@ def test_categorized_download_can_be_rebuilt_after_file_loss(tmp_path) -> None:
             dataset_store=store,
             categorize=categorize,
             determine_who=lambda _: "Roman",
-            downloads_dir=tmp_path / "downloads",
         )
         payload = asyncio.run(
             service.process_upload(
@@ -72,18 +73,14 @@ def test_categorized_download_can_be_rebuilt_after_file_loss(tmp_path) -> None:
                 b"date,amount,description\n2026-07-01,-10.005,Lunch\n",
             )
         )
-        expected_path = service.download_path(payload["download_id"])
-        expected_path.unlink()
-
         restarted_service = UploadService(
             dataset_store=DatabaseDatasetStore(factory),
             categorize=categorize,
             determine_who=lambda _: "Roman",
-            downloads_dir=tmp_path / "downloads",
         )
-        rebuilt_path = restarted_service.download_path(payload["download_id"])
-        with rebuilt_path.open(newline="") as file:
-            rows = list(csv.DictReader(StringIO(file.read())))
+        history = DatasetService(DatabaseDatasetStore(factory), ("Food",))
+        content = history.download_csv(payload["download_id"])
+        rows = list(csv.DictReader(StringIO(content, newline="")))
 
         assert rows == [
             {
@@ -134,7 +131,6 @@ def test_overlapping_exports_add_only_new_rows_and_history_survives_restart(
             determine_who=lambda description: (
                 resolved_people.append(description) or "Household"
             ),
-            downloads_dir=tmp_path / "downloads",
         )
         first = asyncio.run(
             service.process_upload(
@@ -162,10 +158,15 @@ def test_overlapping_exports_add_only_new_rows_and_history_survives_restart(
         restarted_history = ExpenseHistoryService(
             DatabaseDatasetStore(factory), allowed_categories=("Food", "Other")
         )
-        july = restarted_history.list_expenses(year=2026, month=7)
+        july = restarted_history.list_expenses(ExpenseFilters(year=2026, month=7))
         assert july["total_count"] == 1
         assert july["items"][0]["description"] == "Train"
-        assert restarted_history.summary(people=["Household"])["expense_count"] == 3
+        assert (
+            restarted_history.summary(ExpenseFilters(people=["Household"]))[
+                "expense_count"
+            ]
+            == 3
+        )
     finally:
         engine.dispose()
 
@@ -187,9 +188,11 @@ def test_database_sort_is_global_and_stable_across_pages(tmp_path) -> None:
             ]
         )
         service = ExpenseHistoryService(store, allowed_categories=("Food",))
-        first = service.list_expenses(sort_by="amount", sort_direction="asc", limit=2)
+        first = service.list_expenses(
+            ExpenseFilters(), sort_by="amount", sort_direction="asc", limit=2
+        )
         second = service.list_expenses(
-            sort_by="amount", sort_direction="asc", offset=2, limit=2
+            ExpenseFilters(), sort_by="amount", sort_direction="asc", offset=2, limit=2
         )
         assert [row["amount"] for row in first["items"]] == [2, 2]
         assert [row["amount"] for row in second["items"]] == [10, 30]

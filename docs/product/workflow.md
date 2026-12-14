@@ -16,7 +16,7 @@ The workflow is:
    another one. It is saved at once, and totals, chart, filters and exports
    follow. Escape or clicking elsewhere cancels.
 
-Uploads are limited to 5 MiB. The route reads at most 5 MiB plus one byte before
+Uploads are limited to 5 MiB, 20,000 rows, and 100 columns. The route reads at most 5 MiB plus one byte before
 service validation rejects oversized files with HTTP 413. Multipart parsing may
 spool incoming files to temporary storage; private deployments should also set
 a request body limit at their proxy to bound temporary disk usage.

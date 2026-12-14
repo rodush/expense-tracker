@@ -17,6 +17,10 @@ class DatasetRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
 
+    def check_schema(self) -> None:
+        self._session.execute(select(Dataset).limit(1))
+        self._session.execute(select(ExpenseRow).limit(1))
+
     def add(
         self,
         rows: Sequence[tuple[Decimal, dict[str, object]]],

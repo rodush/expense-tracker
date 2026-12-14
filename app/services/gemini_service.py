@@ -25,6 +25,7 @@ BATCH_SIZE = 50
 GEMINI_TIMEOUT_SECONDS = 15
 GEMINI_MAX_RETRIES = 2
 GEMINI_RETRY_DELAY_SECONDS = 0.1
+MAX_CONCURRENT_BATCHES = 8
 
 
 def normalize_category(
@@ -36,12 +37,6 @@ def normalize_category(
         raw_category,
         allowed_categories or settings.allowed_categories,
         fallback_category or settings.fallback_category,
-    )
-
-
-def determine_who_from_description(description: str) -> str:
-    return rule_engine.determine_who(
-        description, settings.who_rules, settings.unmatched_who
     )
 
 
@@ -151,6 +146,8 @@ def _classify_batch(
 ) -> dict[int, str]:
     active_categories = allowed_categories or settings.allowed_categories
     active_fallback = fallback_category or settings.fallback_category
+    if not records:
+        return {}
     batch_payload: list[dict[str, Any]] = [
         {
             "record_index": start_index + offset,
@@ -159,19 +156,8 @@ def _classify_batch(
         for offset, record in enumerate(records)
     ]
 
-    fallback_map: dict[int, str] = {}
-    for offset, record in enumerate(records):
-        description = str(record.get("description", "") or "").strip()
-        fallback_map[start_index + offset] = normalize_category(
-            _heuristic_category(description, active_categories, active_fallback),
-            active_categories,
-            active_fallback,
-        )
-
-    if not batch_payload:
-        return {}
-
     categorized_by_index = None
+    error_type = None
     for attempt in range(GEMINI_MAX_RETRIES + 1):
         try:
             categorized_by_index = _call_gemini_batch(
@@ -185,11 +171,13 @@ def _classify_batch(
             OSError,
             TimeoutError,
             RuntimeError,
-        ):
+        ) as exc:
+            error_type = type(exc).__name__
             if attempt == GEMINI_MAX_RETRIES:
                 break
             time.sleep(GEMINI_RETRY_DELAY_SECONDS * (2**attempt))
-        except AttributeError, TypeError, ValueError:
+        except (AttributeError, TypeError, ValueError) as exc:
+            error_type = type(exc).__name__
             break
 
     if categorized_by_index:
@@ -201,24 +189,13 @@ def _classify_batch(
 
     logger.warning(
         "categorization.fallback_used",
-        extra={"operation": "heuristic_batch", "record_count": len(batch_payload)},
+        extra={
+            "operation": "heuristic_batch",
+            "record_count": len(batch_payload),
+            "error_type": error_type,
+        },
     )
-    return fallback_map
-
-
-def classify_description(
-    description: str,
-    allowed_categories: tuple[str, ...] | None = None,
-    fallback_category: str | None = None,
-) -> str:
-    if not description or not str(description).strip():
-        return fallback_category or settings.fallback_category
-
-    return normalize_category(
-        _heuristic_category(description, allowed_categories, fallback_category),
-        allowed_categories,
-        fallback_category,
-    )
+    return _fallback_batch(records, start_index, active_categories, active_fallback)
 
 
 def _merge_categorized_batches(
@@ -227,30 +204,24 @@ def _merge_categorized_batches(
     allowed_categories: tuple[str, ...] | None = None,
     fallback_category: str | None = None,
 ) -> list[dict[str, Any]]:
-    categorized_rows: list[dict[str, Any]] = []
-
-    for start_index, chunk_start in enumerate(range(0, len(records), BATCH_SIZE)):
-        chunk = records[chunk_start : chunk_start + BATCH_SIZE]
-        category_by_index = batch_results[start_index]
-
-        for offset, row in enumerate(chunk):
-            record_index = chunk_start + offset
-            normalized_row = dict(row)
-            normalized_row["category"] = category_by_index.get(
-                record_index,
-                normalize_category(
-                    _heuristic_category(
-                        str(row.get("description", "") or "").strip(),
-                        allowed_categories,
-                        fallback_category,
-                    ),
-                    allowed_categories,
-                    fallback_category,
-                ),
+    category_by_index: dict[int, str] = {}
+    for result in batch_results:
+        category_by_index.update(result)
+    # The model may leave some records out of an otherwise valid answer.
+    missing = [index for index in range(len(records)) if index not in category_by_index]
+    for index in missing:
+        category_by_index.update(
+            _fallback_batch(
+                records[index : index + 1],
+                index,
+                allowed_categories,
+                fallback_category,
             )
-            categorized_rows.append(normalized_row)
-
-    return categorized_rows
+        )
+    return [
+        {**row, "category": category_by_index[index]}
+        for index, row in enumerate(records)
+    ]
 
 
 def _fallback_batch(
@@ -288,7 +259,16 @@ async def categorize_dataframe_async(
         for start_index in range(0, len(records), BATCH_SIZE)
     ]
 
+    # Bounds the load on the API. A batch's deadline starts once it has a slot.
+    slots = asyncio.Semaphore(MAX_CONCURRENT_BATCHES)
+
     async def classify_with_timeout(
+        chunk: list[Mapping[str, Any]], start_index: int
+    ) -> dict[int, str]:
+        async with slots:
+            return await classify_before_deadline(chunk, start_index)
+
+    async def classify_before_deadline(
         chunk: list[Mapping[str, Any]], start_index: int
     ) -> dict[int, str]:
         try:

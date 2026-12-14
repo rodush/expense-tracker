@@ -1,27 +1,29 @@
 from __future__ import annotations
 
 import logging
-import time
-import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.requests import Request
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.config import Settings, settings
 from app.db.session import create_session_factory
-from app.logging_config import configure_logging, request_id_context
-from app.routers import datasets, uploads, websocket
-from app.services import upload_service
+from app.error_handlers import install_error_handlers
+from app.logging_config import configure_logging
+from app.request_logging import install_request_logging
+from app.routers import datasets, uploads
+from app.security import (
+    BodySizeLimitMiddleware,
+    SameOriginWritesMiddleware,
+    SecurityHeadersMiddleware,
+)
 from app.services.database_dataset_store import DatabaseDatasetStore
 from app.services.dataset_service import DatasetService
 from app.services.dataset_store import LedgerStoreBackend
-from app.services.errors import ServiceError
 from app.services.expense_history_service import ExpenseHistoryService
 from app.services.gemini_service import (
     categorize_dataframe_async,
@@ -34,8 +36,6 @@ from app.services.upload_service import (
 )
 
 logger = logging.getLogger("expense_tracker")
-MAX_UPLOAD_SIZE_BYTES = upload_service.MAX_UPLOAD_SIZE_BYTES
-DOWNLOADS_DIR = Path.cwd() / ".tmp"
 UI_TEMPLATE_FILE = Path(__file__).parent / "templates" / "index.html"
 
 
@@ -44,7 +44,6 @@ def create_app(
     data_store: LedgerStoreBackend | None = None,
     categorizer: Categorizer | None = None,
     who_resolver: WhoResolver | None = None,
-    downloads_dir: Path = DOWNLOADS_DIR,
 ) -> FastAPI:
     """Build the API and its injectable application services."""
     configure_logging(app_settings.log_level, app_settings.log_format)
@@ -99,7 +98,6 @@ def create_app(
         dataset_store=service_store,
         categorize=categorizer,
         determine_who=who_resolver,
-        downloads_dir=downloads_dir,
         transaction_date_format=app_settings.transaction_date_format,
     )
     application.state.dataset_service = DatasetService(
@@ -115,59 +113,18 @@ def create_app(
         StaticFiles(directory=Path(__file__).parent / "static"),
         name="static",
     )
+    # Middleware added later wraps the earlier ones: headers go on every answer,
+    # and rejected requests are still logged.
+    application.add_middleware(BodySizeLimitMiddleware)
+    application.add_middleware(SameOriginWritesMiddleware)
     application.add_middleware(
-        CORSMiddleware,
-        allow_origins=["http://127.0.0.1:5500", "http://localhost:5500"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        TrustedHostMiddleware,
+        allowed_hosts=list(app_settings.allowed_hosts),
+        www_redirect=False,
     )
-
-    @application.middleware("http")
-    async def request_logging_middleware(request: Request, call_next: Any) -> Any:
-        request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
-        token = request_id_context.set(request_id)
-        started_at = time.perf_counter()
-        logger.info(
-            "request.started",
-            extra={"method": request.method, "path": request.url.path},
-        )
-        try:
-            response = await call_next(request)
-        except Exception:
-            logger.exception(
-                "request.failed",
-                extra={
-                    "method": request.method,
-                    "path": request.url.path,
-                    "status_code": 500,
-                },
-            )
-            raise
-        else:
-            duration_ms = round((time.perf_counter() - started_at) * 1000, 2)
-            logger.info(
-                "request.completed",
-                extra={
-                    "method": request.method,
-                    "path": request.url.path,
-                    "status_code": response.status_code,
-                    "duration_ms": duration_ms,
-                },
-            )
-            response.headers["X-Request-ID"] = request_id
-            return response
-        finally:
-            request_id_context.reset(token)
-
-    @application.exception_handler(ServiceError)
-    async def handle_service_error(
-        _request: Request, exc: ServiceError
-    ) -> JSONResponse:
-        return JSONResponse(
-            status_code=exc.status_code,
-            content={"detail": exc.detail},
-        )
+    install_request_logging(application)
+    application.add_middleware(SecurityHeadersMiddleware)
+    install_error_handlers(application)
 
     @application.get("/health")
     def healthcheck() -> dict[str, Any]:
@@ -183,8 +140,9 @@ def create_app(
 
     @application.get("/ready")
     def readiness_check() -> dict[str, str]:
-        """Confirm that the application loaded its required runtime configuration."""
+        """Confirm that configuration is loaded and the ledger can be queried."""
         configured_settings: Settings = application.state.settings
+        service_store.check_available()
         return {"status": "ready", "service": configured_settings.app_name}
 
     @application.get("/")
@@ -194,7 +152,6 @@ def create_app(
 
     application.include_router(uploads.router)
     application.include_router(datasets.router)
-    application.include_router(websocket.router)
     return application
 
 

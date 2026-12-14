@@ -37,7 +37,6 @@ def app(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[FastAPI]:
         data_store=store,
         categorizer=_categorize_as_food,
         who_resolver=lambda _description: "Household",
-        downloads_dir=tmp_path / "downloads",
     )
     yield app
     if engine is not None:
@@ -135,21 +134,14 @@ def test_reimporting_keeps_the_manual_category(client: TestClient) -> None:
 
 
 def test_download_reflects_a_category_changed_after_an_earlier_download(
-    app: FastAPI, client: TestClient
+    client: TestClient,
 ) -> None:
     download_id = _upload(client)["download_id"]
-    if not getattr(
-        app.state.upload_service.dataset_store,
-        "supports_download_regeneration",
-        False,
-    ):
-        pytest.skip("Only persistent ledgers regenerate downloads")
     assert "Shopping" not in client.get(f"/download/{download_id}").text
 
     _recategorize(client, "Grocery", "Shopping")
 
     assert "Shopping" in client.get(f"/download/{download_id}").text
-    assert not list(app.state.upload_service.downloads_dir.glob("*.tmp"))
 
 
 def test_reports_an_unavailable_ledger(

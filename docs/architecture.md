@@ -31,8 +31,36 @@ The current ledger belongs to one trusted household; authentication and per-acco
 ownership remain milestone 5 work. Deploy only on a trusted private network.
 The supplied Compose mapping publishes HTTP on host loopback. Remote access must
 use an SSH tunnel or private VPN, with no public proxy forwarding to the service.
-All history, dataset, upload, download, and WebSocket routes share this boundary.
+All history, dataset, upload, and download routes share this boundary.
 Container networks must also be restricted to trusted workloads.
+
+A private network does not stop a browser inside it from being driven by another
+website, so the server also:
+
+- serves only the host names in `ALLOWED_HOSTS` (against DNS rebinding);
+- refuses `POST` and `PATCH` requests that a browser marks as coming from another
+  site (`403`), and grants no cross-origin (CORS) access;
+- sends a Content-Security-Policy, forbids framing, and disables response caching
+  outside `/static`. A reverse proxy must pass the `Host` header through.
+
+These protections do not replace authentication: any program that can reach the
+port can read and change the ledger.
+
+## Untrusted input
+
+Statements and bank descriptions are written by third parties.
+
+- Uploads are limited to 5 MiB, 20,000 rows, 100 columns, and 50 MiB once an
+  XLSX archive is unpacked. Ambiguous (duplicate) columns are rejected.
+- Every CSV the server produces prefixes text cells and headers that a
+  spreadsheet would run as a formula with an apostrophe.
+
+## Errors
+
+Failures answer with `{"detail": "..."}`. An unreachable or unmigrated database
+gives `503` on every ledger route and on `GET /ready`; `GET /health` only reports
+that the process is alive. Unexpected errors give `500`, and their logs record the
+exception type and code location but never the exception message.
 
 ## Reporting API contract
 
