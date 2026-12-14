@@ -69,7 +69,10 @@ def test_app_injects_categories_fallback_and_who_rules(
         return [{**row, "category": kwargs["fallback_category"]} for row in rows]
 
     monkeypatch.setattr("app.main.categorize_dataframe_async", categorize)
-    configured_app = create_app(app_settings=configured_settings)
+    # Injected, so a category list saved in the local database cannot apply.
+    configured_app = create_app(
+        app_settings=configured_settings, data_store=DatasetStore()
+    )
     upload_service = configured_app.state.upload_service
 
     categorized_rows = asyncio.run(

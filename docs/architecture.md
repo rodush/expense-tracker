@@ -12,13 +12,14 @@ For the sake of speeding this up, it uses in-memory, read-through, caching for r
 
 ## Python application structure
 
-`app/main.py` creates the FastAPI application and wires its services. Upload
-and dataset endpoints live in separate routers; their processing and reporting
-logic is handled by `UploadService` and `DatasetService` in `app/services/`.
+`app/main.py` creates the FastAPI application and wires its services. Upload,
+dataset, and category endpoints live in separate routers; their processing,
+reporting, and category rules are handled by `UploadService`, `DatasetService`,
+`ExpenseHistoryService`, and `CategoryService` in `app/services/`.
 Routers obtain these services with FastAPI dependencies, so tests can replace
 them through `app.dependency_overrides` without patching application globals.
-`create_app` accepts injected stores, categorizer, person resolver, and output
-directory for explicit application-level wiring.
+`create_app` accepts an injected ledger store, category store, categorizer, and
+person resolver for explicit application-level wiring.
 
 `POST /upload` returns `row_count`, `new_transaction_count`, `duplicate_count`,
 `category_column_added`, `columns`, `preview`, `download_id`, and `dataset_id`.
@@ -33,7 +34,7 @@ The supplied Compose mapping publishes HTTP on host loopback; setting
 `APP_BIND_ADDRESS=0.0.0.0` opens it to a trusted local network. Remote access must
 use an SSH tunnel or private VPN, with no public proxy forwarding to the service.
 See [Access from other devices](../README.md#access-from-other-devices).
-All history, dataset, upload, and download routes share this boundary.
+All history, category, dataset, upload, and download routes share this boundary.
 Container networks must also be restricted to trusted workloads.
 
 A private network does not stop a browser inside it from being driven by another
@@ -41,13 +42,14 @@ website, so the server also:
 
 - serves only private IP addresses and the host names in `ALLOWED_HOSTS`
   (against DNS rebinding);
-- refuses `POST` and `PATCH` requests that a browser marks as coming from another
-  site (`403`), and grants no cross-origin (CORS) access;
+- refuses state-changing requests (`POST`, `PATCH`, `DELETE`) that a browser
+  marks as coming from another site (`403`), and grants no cross-origin (CORS)
+  access;
 - sends a Content-Security-Policy, forbids framing, and disables response caching
   outside `/static`. A reverse proxy must pass the `Host` header through.
 
 These protections do not replace authentication: any program that can reach the
-port can read and change the ledger.
+port can read and change the ledger and the category list.
 
 ## Untrusted input
 
@@ -62,8 +64,10 @@ Statements and bank descriptions are written by third parties.
 
 Failures answer with `{"detail": "..."}`. An unreachable or unmigrated database
 gives `503` on every ledger route and on `GET /ready`; `GET /health` only reports
-that the process is alive. Unexpected errors give `500`, and their logs record the
-exception type and code location but never the exception message.
+that the process is alive. Its `allowed_categories` is the `CATEGORIES` setting,
+which does not follow changes to the list; use `GET /categories` for the current
+one. Unexpected errors give `500`, and their logs record the exception type and
+code location but never the exception message.
 
 ## Reporting API contract
 
@@ -74,7 +78,6 @@ GET /expenses
 GET /expenses/summary
 GET /expenses/filter-options
 GET /expenses/export
-GET /categories
 PATCH /expenses/{expense_id}
 ```
 
@@ -105,15 +108,71 @@ semantics; different filters combine with AND semantics. Filters may return
 zero matches without error. `/expenses/export` exports the same filtered
 historical records.
 
+## Category list API contract
+
+The household defines which categories expenses can be assigned to. The terms
+are defined in [the ubiquitous language](./product/ubiquitous-language.md).
+
+All three routes answer with the whole category list:
+
+```json
+{"categories": ["Food", "Transport", "Other"], "fallback_category": "Other"}
+```
+
+`fallback_category` is always one of `categories`. Names keep the order in which
+they were configured or added.
+
+| Request | Success | Failures |
+|---|---|---|
+| `GET /categories` | `200` | `503` |
+| `POST /categories` with `{"name": "Pets"}` | `201` | `400`, `409`, `422`, `403`, `503` |
+| `DELETE /categories?name=Pets` | `200` | `400`, `404`, `422`, `403`, `503` |
+
+- Adding trims surrounding whitespace. It answers `400` for an empty name, one
+  longer than 50 characters, one containing a comma or a non-printable character
+  (including line breaks and non-breaking spaces), or when the list already holds
+  100 categories, and `409` for a name already listed, ignoring case.
+- Removing takes the name as a query parameter, because it may contain slashes.
+  It must match exactly, including case. It answers `400` for the fallback
+  category and `404` for a name that is not listed.
+- `422` means the name is missing or is not a string; `detail` is then a list of
+  validation errors rather than a string. `403` means a browser sent the request
+  for another website. `503` means the database is unavailable.
+
+The `CATEGORIES` setting applies until the list is first changed. The saved list
+then replaces it, and later changes to the setting have no effect. The
+`FALLBACK_CATEGORY` setting always applies: it is appended if the saved list does
+not contain it.
+
+Uploads are categorized with the list as it is when categorization starts, both
+by Gemini and by the local rules.
+
+### Removed categories
+
+Removing a category never rewrites saved expenses. An expense keeps the removed
+category until someone recategorizes it, so clients must be able to display a
+category that `GET /categories` does not list. While expenses use it:
+
+- `GET /expenses/filter-options` lists it, and `/expenses`, `/expenses/summary`,
+  and `/expenses/export` accept it as a filter;
+- dataset summaries and exports include and accept it, after the listed
+  categories;
+- it can no longer be assigned to an expense.
+
+A filter value must be in use: history routes reject a category that no expense
+has, even if it is listed. Dataset routes accept every listed category, and
+removed ones that the dataset still uses.
+
 ## Recategorizing an expense
 
 To *recategorize an expense* is to replace its assigned category with another
-configured one by hand. `GET /categories` returns the configured categories,
-including ones that no expense uses yet. Each `GET /expenses` item carries an
-`expense_id`; `PATCH /expenses/{expense_id}` with `{"category": "Transport"}`
-returns the updated item. It answers `400` for a category that is not
-configured, `404` for an unknown expense, and `503` when the ledger is
-unavailable. Exports do not include `expense_id`.
+one from the category list by hand. `GET /categories` returns that list,
+including categories that no expense uses yet. Each `GET /expenses` item carries
+an `expense_id`; `PATCH /expenses/{expense_id}` with `{"category": "Transport"}`
+returns the updated item. It answers `400` for a category that is not listed
+(including a removed one that the expense still has), `404` for an unknown
+expense, and `503` when the ledger is unavailable. Exports do not include
+`expense_id`.
 
 ## Frontend application
 

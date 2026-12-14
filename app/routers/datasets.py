@@ -73,13 +73,6 @@ def export_expenses(service: History, filters: Filters) -> StreamingResponse:
     return csv_attachment(service.export_csv(filters), f"expenses-{suffix}.csv")
 
 
-@router.get("/categories")
-def assignable_categories(
-    service: Annotated[ExpenseHistoryService, Depends(get_expense_history_service)],
-) -> dict[str, list[str]]:
-    return {"categories": list(service.allowed_categories)}
-
-
 @router.patch("/expenses/{expense_id}")
 def recategorize_expense(
     expense_id: Annotated[int, Path(ge=1, le=MAX_EXPENSE_ID)],

@@ -8,11 +8,13 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App.svelte";
 import {
+  addCategory,
   buildExportUrl,
   fetchCategories,
   fetchExpenses,
   fetchFilterOptions,
   fetchSummary,
+  removeCategory,
   updateExpenseCategory,
   uploadFile,
 } from "./api";
@@ -26,6 +28,8 @@ vi.mock("./api", () => ({
   buildExportUrl: vi.fn(() => "/expenses/export"),
   fetchCategories: vi.fn(),
   updateExpenseCategory: vi.fn(),
+  addCategory: vi.fn(),
+  removeCategory: vi.fn(),
 }));
 
 vi.mock("./chart", () => ({
@@ -44,6 +48,20 @@ const rows = [
   },
 ];
 
+function catalog(...categories) {
+  return { categories, fallback_category: "Other" };
+}
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
+  });
+  return { promise, resolve, reject };
+}
+
 function mockHistory({ items = rows, total_count = items.length } = {}) {
   fetchFilterOptions.mockResolvedValue({
     categories: ["Food", "Travel"],
@@ -51,9 +69,7 @@ function mockHistory({ items = rows, total_count = items.length } = {}) {
     years: [2026, 2025],
   });
   fetchExpenses.mockResolvedValue({ items, total_count, limit: 25, offset: 0 });
-  fetchCategories.mockResolvedValue({
-    categories: ["Food", "Travel", "Other"],
-  });
+  fetchCategories.mockResolvedValue(catalog("Food", "Travel", "Other"));
   fetchSummary.mockResolvedValue({
     expense_count: items.length,
     total_amount: 12,
@@ -467,5 +483,300 @@ describe("recategorizing an expense", () => {
         expect.objectContaining({ offset: 0 }),
       ),
     );
+  });
+});
+
+describe("managing categories", () => {
+  const nameInput = () => screen.getByLabelText("New category name");
+  const addButton = () => screen.getByRole("button", { name: "Add" });
+  const removeButton = (name) =>
+    screen.queryByRole("button", { name: `Remove ${name}` });
+  const section = () => screen.queryByText("Manage categories");
+  const listed = () =>
+    [
+      ...screen
+        .getByRole("list", { name: "Categories" })
+        .querySelectorAll(".category-name"),
+    ].map((item) => item.textContent);
+
+  async function openManager() {
+    render(App);
+    await fireEvent.click(await screen.findByText("Manage categories"));
+  }
+
+  async function enterName(name) {
+    await fireEvent.input(nameInput(), { target: { value: name } });
+  }
+
+  // Pressing Enter in a form field submits the form that holds its button.
+  async function submitName() {
+    nameInput().focus();
+    await fireEvent.submit(nameInput().closest("form"));
+  }
+
+  async function dropdownOptions() {
+    await fireEvent.click(
+      await screen.findByRole("button", { name: /change category for/i }),
+    );
+    const select = screen.getByRole("combobox", { name: /^Category for/ });
+    const options = [...select.options]
+      .filter((option) => !option.disabled)
+      .map((option) => option.value);
+    await fireEvent.keyDown(select, { key: "Escape" });
+    return options;
+  }
+
+  it("appears collapsed once the categories have loaded", async () => {
+    mockHistory();
+    const load = deferred();
+    fetchCategories.mockReturnValue(load.promise);
+    render(App);
+    await screen.findByText("<img src=x onerror=alert(1)>");
+    expect(section()).toBeNull();
+
+    load.resolve(catalog("Food", "Other"));
+
+    await waitFor(() => expect(section()).toBeTruthy());
+    expect(section().closest("details").open).toBe(false);
+  });
+
+  it("appears after a failed load is retried", async () => {
+    mockHistory();
+    fetchCategories.mockRejectedValueOnce(new Error("No categories"));
+    render(App);
+    await screen.findByText("No categories");
+    expect(section()).toBeNull();
+
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Retry filters" }),
+    );
+
+    await waitFor(() => expect(section()).toBeTruthy());
+  });
+
+  it("lists the categories and protects the fallback", async () => {
+    mockHistory();
+    fetchCategories.mockResolvedValue(
+      catalog("Food", "Home / DIY", "<b>x</b>", "Other"),
+    );
+    await openManager();
+
+    expect(listed()).toEqual(["Food", "Home / DIY", "<b>x</b>", "Other"]);
+    expect(removeButton("Food")).toBeTruthy();
+    expect(removeButton("Home / DIY")).toBeTruthy();
+    expect(removeButton("Other")).toBeNull();
+    expect(
+      screen.getByText("Default for unrecognized expenses").closest("li")
+        .textContent,
+    ).toContain("Other");
+    expect(
+      screen.getByText(/keeps past expenses as they are/).textContent,
+    ).toContain("offline keyword fallback");
+    expect(addButton().type).toBe("submit");
+  });
+
+  it("adds a category and offers it in the table", async () => {
+    mockHistory();
+    addCategory.mockResolvedValue(catalog("Food", "Travel", "Other", "Pets"));
+    await openManager();
+
+    await enterName("Pets");
+    await submitName();
+
+    expect(addCategory).toHaveBeenCalledWith("Pets");
+    await waitFor(() => expect(nameInput().value).toBe(""));
+    expect(listed()).toEqual(["Food", "Travel", "Other", "Pets"]);
+    expect(document.activeElement).toBe(nameInput());
+    expect(await dropdownOptions()).toContain("Pets");
+  });
+
+  it("disables the controls while a change is pending", async () => {
+    mockHistory();
+    const save = deferred();
+    addCategory.mockReturnValue(save.promise);
+    await openManager();
+    await enterName("Pets");
+
+    await submitName();
+
+    expect(nameInput().disabled).toBe(true);
+    expect(addButton().disabled).toBe(true);
+    expect(removeButton("Food").disabled).toBe(true);
+
+    save.resolve(catalog("Food", "Other", "Pets"));
+
+    await waitFor(() => expect(nameInput().disabled).toBe(false));
+    expect(addButton().disabled).toBe(false);
+    expect(removeButton("Food").disabled).toBe(false);
+  });
+
+  it("keeps the name and shows why it was rejected", async () => {
+    mockHistory();
+    addCategory.mockRejectedValueOnce(
+      new Error("This category already exists."),
+    );
+    addCategory.mockResolvedValueOnce(catalog("Food", "Other", "Pets"));
+    await openManager();
+    await enterName("food");
+
+    await submitName();
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "This category already exists.",
+    );
+    expect(nameInput().value).toBe("food");
+
+    await enterName("Pets");
+    await submitName();
+
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(nameInput().value).toBe("");
+  });
+
+  it("removes a category and moves focus to the next one", async () => {
+    mockHistory();
+    removeCategory.mockResolvedValue(catalog("Travel", "Other"));
+    await openManager();
+    removeButton("Food").focus();
+
+    await fireEvent.click(removeButton("Food"));
+
+    expect(removeCategory).toHaveBeenCalledWith("Food");
+    await waitFor(() => expect(removeButton("Food")).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(removeButton("Travel")),
+    );
+    // The row keeps its category, which can no longer be assigned.
+    expect(await dropdownOptions()).toEqual(["Travel", "Other"]);
+    await fireEvent.click(
+      screen.getByRole("button", { name: /change category for/i }),
+    );
+    const select = screen.getByRole("combobox", { name: /^Category for/ });
+    expect(select.options[0].disabled).toBe(true);
+  });
+
+  it.each([
+    ["the previous row", ["Food", "Other"], "Travel", "Food"],
+    ["the name field", ["Other"], "Food", null],
+  ])(
+    "moves focus to %s after removing the last removable row",
+    async (_target, remaining, removed, focused) => {
+      mockHistory();
+      fetchCategories.mockResolvedValue(
+        catalog(...(focused ? ["Food", removed, "Other"] : [removed, "Other"])),
+      );
+      removeCategory.mockResolvedValue(catalog(...remaining));
+      await openManager();
+      removeButton(removed).focus();
+
+      await fireEvent.click(removeButton(removed));
+
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          focused ? removeButton(focused) : nameInput(),
+        ),
+      );
+    },
+  );
+
+  it("leaves focus where the user moved it during a removal", async () => {
+    mockHistory();
+    const save = deferred();
+    removeCategory.mockReturnValue(save.promise);
+    await openManager();
+    removeButton("Food").focus();
+    await fireEvent.click(removeButton("Food"));
+    const elsewhere = screen.getByLabelText("From date");
+    elsewhere.focus();
+
+    save.resolve(catalog("Travel", "Other"));
+
+    await waitFor(() => expect(removeButton("Food")).toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("catches up when a category was already removed elsewhere", async () => {
+    mockHistory();
+    removeCategory.mockRejectedValue(new Error("Category not found."));
+    await openManager();
+    fetchCategories.mockResolvedValue(catalog("Travel", "Other"));
+    removeButton("Food").focus();
+
+    await fireEvent.click(removeButton("Food"));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Category not found.",
+    );
+    expect(listed()).toEqual(["Travel", "Other"]);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(removeButton("Travel")),
+    );
+  });
+
+  it("returns focus to the row when its removal fails", async () => {
+    mockHistory();
+    removeCategory.mockRejectedValue(new Error("Ledger unavailable"));
+    await openManager();
+    fetchCategories.mockRejectedValue(new Error("Ledger unavailable"));
+    removeButton("Travel").focus();
+
+    await fireEvent.click(removeButton("Travel"));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Ledger unavailable",
+    );
+    expect(listed()).toEqual(["Food", "Travel", "Other"]);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(removeButton("Travel")),
+    );
+  });
+
+  it("picks up categories changed on another device", async () => {
+    mockHistory();
+    updateExpenseCategory.mockResolvedValue({
+      ...rows[0],
+      category: "Travel",
+    });
+    await openManager();
+    fetchCategories.mockResolvedValue(catalog("Travel", "Garden", "Other"));
+
+    await fireEvent.click(
+      screen.getByRole("button", { name: /change category for/i }),
+    );
+    await fireEvent.change(
+      screen.getByRole("combobox", { name: /^Category for/ }),
+      { target: { value: "Travel" } },
+    );
+
+    await waitFor(() =>
+      expect(listed()).toEqual(["Travel", "Garden", "Other"]),
+    );
+    expect(await dropdownOptions()).toEqual(["Travel", "Garden", "Other"]);
+  });
+
+  it("ignores a category list requested before the latest change", async () => {
+    mockHistory();
+    updateExpenseCategory.mockResolvedValue(rows[0]);
+    addCategory.mockResolvedValue(catalog("Food", "Other", "Pets"));
+    await openManager();
+    const stale = deferred();
+    fetchCategories.mockReturnValue(stale.promise);
+    await fireEvent.click(
+      screen.getByRole("button", { name: /change category for/i }),
+    );
+    await fireEvent.change(
+      screen.getByRole("combobox", { name: /^Category for/ }),
+      { target: { value: "Travel" } },
+    );
+    await waitFor(() => expect(fetchCategories).toHaveBeenCalledTimes(2));
+
+    await enterName("Pets");
+    await submitName();
+    await waitFor(() => expect(listed()).toContain("Pets"));
+    stale.resolve(catalog("Food", "Other"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(listed()).toEqual(["Food", "Other", "Pets"]);
   });
 });

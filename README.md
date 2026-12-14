@@ -51,6 +51,13 @@ export LOG_FORMAT=json
 export ALLOWED_HOSTS='localhost,127.0.0.1,[::1]'
 ```
 
+`CATEGORIES` is the starting category list. Categories can be added and removed
+in the web UI; from the first change on, the saved list replaces this setting and
+editing it has no effect. `FALLBACK_CATEGORY` names the category for expenses
+that cannot be categorized; it must be one of `CATEGORIES` and cannot be removed.
+To go back to the configured list, see the
+[database guide](./docs/database.md#category-list).
+
 `ALLOWED_HOSTS` lists the host names, without ports, under which the app may be
 reached; it defaults to the loopback names shown above. Private IP addresses such
 as `192.168.1.20` are always accepted. Requests for any other name are refused
@@ -228,7 +235,7 @@ another computer:
 | Setup on each device | None, just a browser | An SSH client |
 
 The app has **no login**. Anyone who can open it can read, upload and change your
-expenses.
+expenses, and add or remove categories.
 
 Both need the server's IP address on your network. Find it with `hostname -I` on
 Linux or `ipconfig getifaddr en0` on macOS; it usually looks like
@@ -362,7 +369,9 @@ descriptions.
 ## TODO
 
 - [] Account settings
-- [] Ability to manually configure categories and "who" rules in the Account
-- [] Ability to overwrite, manually change the pre-assigned category
+- [x] Ability to manually configure categories
+- [] Ability to manually configure "who" rules in the Account
+- [x] Ability to overwrite, manually change the pre-assigned category
+- [] Rename a category, including on saved expenses
 - [] Ideally, integration with the Bank API, but it's not feasible as requires PSD compliance.
 - [] Re-use build artifact, or consider not running build as part of PR, only type checking.

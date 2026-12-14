@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.db.models import Dataset, ExpenseRow
+from app.db.models import CategoryRuleSet, Dataset, ExpenseRow
 
 
 class DatasetRepository:
@@ -278,3 +278,22 @@ class DatasetRepository:
         if dataset is None:
             return None
         return dataset
+
+
+class CategoryRuleSetRepository:
+    """Persistence operations for the versioned category list."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def latest(self, owner_id: str | None) -> CategoryRuleSet | None:
+        statement = (
+            select(CategoryRuleSet)
+            .where(CategoryRuleSet.owner_id == owner_id)
+            .order_by(CategoryRuleSet.id.desc())
+            .limit(1)
+        )
+        return self._session.scalar(statement)
+
+    def add(self, rules: list[dict[str, Any]], owner_id: str | None) -> None:
+        self._session.add(CategoryRuleSet(owner_id=owner_id, rules=rules))

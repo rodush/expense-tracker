@@ -198,7 +198,7 @@ body > header.site-header {
   box-shadow: var(--shadow-card);
 }
 
-.upload-accordion {
+.accordion {
   width: 100%;
   margin: 0;
   overflow: hidden;
@@ -208,7 +208,7 @@ body > header.site-header {
   box-shadow: var(--shadow-card);
 }
 
-.upload-accordion-summary {
+.accordion-summary {
   display: flex;
   align-items: center;
   gap: 1rem;
@@ -218,12 +218,12 @@ body > header.site-header {
   list-style: none;
 }
 
-.upload-accordion-summary::-webkit-details-marker,
+.accordion-summary::-webkit-details-marker,
 .filter-card-summary::-webkit-details-marker {
   display: none;
 }
 
-.upload-accordion-summary::after {
+.accordion-summary::after {
   margin-left: auto;
   color: var(--green-dark);
   content: "+";
@@ -231,11 +231,11 @@ body > header.site-header {
   line-height: 1;
 }
 
-.upload-accordion[open] > .upload-accordion-summary::after {
+.accordion[open] > .accordion-summary::after {
   content: "−";
 }
 
-.upload-accordion-title {
+.accordion-title {
   display: grid;
   gap: 0.25rem;
   color: var(--ink);
@@ -243,7 +243,67 @@ body > header.site-header {
   font-weight: 700;
 }
 
-.upload-accordion-title .eyebrow {
+.accordion-title .eyebrow {
+  margin: 0;
+}
+
+.accordion + .accordion {
+  margin-top: 1rem;
+}
+
+.category-manager {
+  padding: 0 clamp(1.25rem, 3vw, 2rem) clamp(1.25rem, 3vw, 2rem);
+}
+
+.category-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+  gap: 0.45rem;
+  margin: 0 0 1.25rem;
+  padding: 0;
+}
+
+.category-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
+  background: #fbfcfb;
+  font-size: 0.86rem;
+  list-style: none;
+}
+
+.category-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.category-list small {
+  color: var(--muted);
+  text-align: right;
+}
+
+.category-form {
+  margin: 0;
+}
+
+.category-form-controls {
+  display: flex;
+  gap: 0.65rem;
+}
+
+.category-form-controls input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.category-form-controls button {
+  width: auto;
   margin: 0;
 }
 
@@ -271,7 +331,8 @@ body > header.site-header {
   letter-spacing: -0.025em;
 }
 
-.upload-icon {
+.upload-icon,
+.accordion-icon {
   display: grid;
   flex: 0 0 3rem;
   width: 3rem;
@@ -282,7 +343,8 @@ body > header.site-header {
   color: var(--green-dark);
 }
 
-.upload-icon svg {
+.upload-icon svg,
+.accordion-icon svg {
   width: 1.5rem;
   stroke: currentColor;
   stroke-linecap: round;

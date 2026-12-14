@@ -6,8 +6,12 @@
 - The ledger currently assumes one currency (EUR). Currency metadata and mixed
   currency handling need to be defined before importing accounts with multiple
   currencies.
-- The category list is read from `CATEGORIES` and the fallback from `FALLBACK_CATEGORY`;
-  the fallback must be one of the configured categories.
+- The category list starts as `CATEGORIES` and the fallback is `FALLBACK_CATEGORY`;
+  the fallback must be one of the configured categories. Once the household changes
+  the list in the application, the saved list replaces `CATEGORIES`. The fallback
+  cannot be removed, so unrecognized expenses always have a category.
+- Removing a category never rewrites saved expenses, so past spending keeps the
+  meaning it had when it was recorded. Categories cannot be renamed yet.
   `TRANSACTION_DATE_FORMAT` uses Python `strptime` directives and defaults to `%Y%m%d`,
   matching the ABN AMRO export's `YYYYMMDD` date values.
   For another bank format, configure its corresponding format (for example `%d-%m-%Y`).

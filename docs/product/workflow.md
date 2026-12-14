@@ -15,6 +15,9 @@ The workflow is:
 4. **Correct a category**: click a category in the transaction table and pick
    another one. It is saved at once, and totals, chart, filters and exports
    follow. Escape or clicking elsewhere cancels.
+5. **Manage categories**: add a category, or remove one that is no longer
+   wanted. Later uploads and corrections use the new list. Expenses already saved
+   keep their category, including a removed one.
 
 Uploads are limited to 5 MiB, 20,000 rows, and 100 columns. The route reads at most 5 MiB plus one byte before
 service validation rejects oversized files with HTTP 413. Multipart parsing may
